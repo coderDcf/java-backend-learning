@@ -1,0 +1,40 @@
+package com.example.lesson01;
+
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class TaskTest {
+    @Test
+    void shouldStoreDescriptionAndStartAsTodo() {
+        Task task = new Task("学习 Java 基础", "掌握类、对象和方法的基本用法");
+
+        assertEquals("掌握类、对象和方法的基本用法", task.getDescription());
+        assertEquals(TaskStatus.TODO, task.getStatus());
+    }
+
+    @Test
+    void shouldMoveFromTodoToDone() {
+        Task task = new Task("学习 Java 基础");
+
+        task.start();
+        task.complete();
+
+        assertEquals(TaskStatus.DONE, task.getStatus());
+        assertTrue(task.isCompleted());
+    }
+
+    @Test
+    void shouldRejectBlankTitle() {
+        assertThrows(IllegalArgumentException.class, () -> new Task("  "));
+    }
+
+    @Test
+    void shouldNotCompleteTodoTaskDirectly() {
+        Task task = new Task("学习 Java 基础");
+
+        assertThrows(IllegalStateException.class, task::complete);
+    }
+}
