@@ -6,6 +6,7 @@ public class Task {
     private final String title;
     private final String description;
     private TaskStatus status;
+    private final TaskPriority priority;
 
     public Task(String title) {
         this(title, "");
@@ -19,6 +20,7 @@ public class Task {
         this.title = title;
         this.description = description;
         this.status = TaskStatus.TODO;
+        this.priority = TaskPriority.MEDIUM;
     }
 
     public void start() {
@@ -45,6 +47,10 @@ public class Task {
 
     public String getDescription() {
         return description;
+    }
+
+    public TaskPriority getPriority() {
+        return priority;
     }
 
     public TaskStatus getStatus() {

@@ -37,4 +37,11 @@ class TaskTest {
 
         assertThrows(IllegalStateException.class, task::complete);
     }
+
+    @Test
+    void shouldHaveMediumPriorityByDefault() {
+        Task task = new Task("学习 Java 基础");
+
+        assertEquals(TaskPriority.MEDIUM, task.getPriority());
+    }
 }
