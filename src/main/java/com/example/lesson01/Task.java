@@ -44,12 +44,15 @@ public class Task {
         status = TaskStatus.CANCELLED;
     }
 
-    public boolean isCompleted() {
-        return status == TaskStatus.DONE;
+    public void reopen() {
+        if (status != TaskStatus.DONE) {
+            throw new IllegalStateException("只有已完成的任务可以重新打开");
+        }
+        status = TaskStatus.TODO;
     }
 
-    public String getTitle() {
-        return title;
+    public boolean isCompleted() {
+        return status == TaskStatus.DONE;
     }
 
     public String getDescription() {

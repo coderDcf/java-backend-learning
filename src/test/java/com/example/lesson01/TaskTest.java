@@ -73,4 +73,22 @@ class TaskTest {
         assertThrows(IllegalStateException.class, task::cancel);
         assertEquals(TaskStatus.DONE, task.getStatus());
     }
+
+    @Test
+    void shouldReopenTask() {
+        Task task = new Task("学习 Java");
+        task.start();
+        task.complete();
+        task.reopen();
+
+        assertEquals(TaskStatus.TODO, task.getStatus());
+    }
+
+    @Test
+    void shouldNotReopenTodoTask() {
+        Task task = new Task("学习 Java");
+
+        assertThrows(IllegalStateException.class, task::reopen);
+        assertEquals(TaskStatus.TODO, task.getStatus());
+    }
 }
