@@ -1,12 +1,15 @@
 package com.example.lesson01;
 
+import java.time.Instant;
 import java.util.Objects;
 
 public class Task {
     private final String title;
     private final String description;
-    private TaskStatus status;
+    private final Instant createdAt;
     private final TaskPriority priority;
+    private Instant completedAt;
+    private TaskStatus status;
 
     public Task(String title) {
         this(title, "");
@@ -21,6 +24,7 @@ public class Task {
         this.description = description;
         this.status = TaskStatus.TODO;
         this.priority = TaskPriority.MEDIUM;
+        this.createdAt = Instant.now();
     }
 
     public void start() {
@@ -35,6 +39,15 @@ public class Task {
             throw new IllegalStateException("只有进行中的任务可以完成");
         }
         status = TaskStatus.DONE;
+        completedAt = Instant.now();
+    }
+
+    public Instant getCreatedAt() {
+        return createdAt;
+    }
+
+    public Instant getCompletedAt() {
+        return completedAt;
     }
 
     public void cancel() {
@@ -49,10 +62,15 @@ public class Task {
             throw new IllegalStateException("只有已完成的任务可以重新打开");
         }
         status = TaskStatus.TODO;
+        completedAt = null;
     }
 
     public boolean isCompleted() {
         return status == TaskStatus.DONE;
+    }
+
+    public String getTitle() {
+        return title;
     }
 
     public String getDescription() {

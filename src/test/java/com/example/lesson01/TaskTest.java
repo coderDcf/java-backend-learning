@@ -2,9 +2,9 @@ package com.example.lesson01;
 
 import org.junit.jupiter.api.Test;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import java.time.Instant;
+
+import static org.junit.jupiter.api.Assertions.*;
 
 class TaskTest {
     @Test
@@ -13,6 +13,13 @@ class TaskTest {
 
         assertEquals("掌握类、对象和方法的基本用法", task.getDescription());
         assertEquals(TaskStatus.TODO, task.getStatus());
+    }
+
+    @Test
+    void shouldTitle() {
+        Task task = new Task("学习 Java 基础", "掌握类、对象和方法的基本用法");
+
+        assertEquals("学习 Java 基础", task.getTitle());
     }
 
     @Test
@@ -90,5 +97,36 @@ class TaskTest {
 
         assertThrows(IllegalStateException.class, task::reopen);
         assertEquals(TaskStatus.TODO, task.getStatus());
+    }
+
+    @Test
+    void testCreatedAt() {
+        Instant before = Instant.now();
+        Task task = new Task("学习 Java");
+        Instant after = Instant.now();
+
+        assertFalse(task.getCreatedAt().isBefore(before));
+        assertFalse(task.getCreatedAt().isAfter(after));
+    }
+
+    @Test
+    void shouldRecordCompletionTime() {
+        Task task = new Task("学习 Java");
+        assertNull(task.getCompletedAt());
+
+        task.start();
+        task.complete();
+
+        assertNotNull(task.getCompletedAt());
+    }
+
+    @Test
+    void shouldClearCompletionTimeWhenReopened() {
+        Task task = new Task("学习 Java");
+        task.start();
+        task.complete();
+        task.reopen();
+
+        assertNull(task.getCompletedAt());
     }
 }
