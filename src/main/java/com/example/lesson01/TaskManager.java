@@ -27,4 +27,14 @@ public class TaskManager {
                 .filter(task -> task.getTitle().equals(title))
                 .findFirst();
     }
+
+    public List<Task> findByStatus(TaskStatus status) {
+        if (status == null) {
+            return List.of();
+        }
+
+        return tasks.stream()
+                .filter(task -> task.getStatus() == status)
+                .toList();
+    }
 }

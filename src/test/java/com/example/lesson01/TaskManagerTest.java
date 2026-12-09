@@ -2,6 +2,8 @@ package com.example.lesson01;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 class TaskManagerTest {
@@ -32,5 +34,32 @@ class TaskManagerTest {
                 IllegalArgumentException.class,
                 () -> manager.addTask(new Task("学习 Java"))
         );
+    }
+
+    @Test
+    void shouldFindAllTasksByStatus() {
+        TaskManager manager = new TaskManager();
+        Task firstTodo = new Task("学习 Java");
+        Task secondTodo = new Task("练习单元测试");
+        Task inProgress = new Task("完成第六个需求");
+        inProgress.start();
+        manager.addTask(firstTodo);
+        manager.addTask(secondTodo);
+        manager.addTask(inProgress);
+
+        List<Task> todoTasks = manager.findByStatus(TaskStatus.TODO);
+
+        assertEquals(List.of(firstTodo, secondTodo), todoTasks);
+    }
+
+    @Test
+    void shouldReturnEmptyListWhenNoTaskMatchesStatus() {
+        TaskManager manager = new TaskManager();
+        manager.addTask(new Task("学习 Java"));
+
+        List<Task> doneTasks = manager.findByStatus(TaskStatus.DONE);
+
+        assertNotNull(doneTasks);
+        assertTrue(doneTasks.isEmpty());
     }
 }
