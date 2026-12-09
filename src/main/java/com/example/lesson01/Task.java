@@ -37,6 +37,13 @@ public class Task {
         status = TaskStatus.DONE;
     }
 
+    public void cancel() {
+        if (status != TaskStatus.TODO && status != TaskStatus.IN_PROGRESS) {
+            throw new IllegalStateException("只有待办或者进行中的任务可以取消");
+        }
+        status = TaskStatus.CANCELLED;
+    }
+
     public boolean isCompleted() {
         return status == TaskStatus.DONE;
     }

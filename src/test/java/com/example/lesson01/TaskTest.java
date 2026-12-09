@@ -44,4 +44,33 @@ class TaskTest {
 
         assertEquals(TaskPriority.MEDIUM, task.getPriority());
     }
+
+    @Test
+    void shouldCancelTodoTask() {
+        Task task = new Task("学习 Java");
+
+        task.cancel();
+
+        assertEquals(TaskStatus.CANCELLED, task.getStatus());
+    }
+
+    @Test
+    void shouldCancelInProgressTask() {
+        Task task = new Task("学习 Java");
+        task.start();
+
+        task.cancel();
+
+        assertEquals(TaskStatus.CANCELLED, task.getStatus());
+    }
+
+    @Test
+    void shouldNotCancelCompletedTask() {
+        Task task = new Task("学习 Java");
+        task.start();
+        task.complete();
+
+        assertThrows(IllegalStateException.class, task::cancel);
+        assertEquals(TaskStatus.DONE, task.getStatus());
+    }
 }
