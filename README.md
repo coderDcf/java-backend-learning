@@ -44,3 +44,17 @@ mvn compile exec:java
 2. 增加 `getDescription()` 方法。
 3. 在 `Main` 中输出任务描述。
 4. 增加测试，验证新任务的初始状态是 `TODO`。
+5. 增加任务列表类
+    - 新建 TaskManager
+    - 支持添加任务
+    - 支持根据标题查找任务
+    - 不允许添加标题重复的任务
+
+6. 按状态筛选任务
+    - 在 TaskManager 中增加 findByStatus(TaskStatus status)
+    - 返回所有符合状态的任务
+    - 没有匹配任务时返回空列表，而不是 null
+
+7. 生成任务统计信息
+    - 统计任务总数、待办数、进行中数量和已完成数量
+    - 可以先在 Main 中打印统计结果
