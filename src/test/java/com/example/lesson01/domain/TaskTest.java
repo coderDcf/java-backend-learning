@@ -1,4 +1,4 @@
-package com.example.lesson01;
+package com.example.lesson01.domain;
 
 import org.junit.jupiter.api.Test;
 

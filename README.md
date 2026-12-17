@@ -1,17 +1,21 @@
 # Java 后端学习项目
 
-这是贯穿整个学习路线的练习项目。第一课暂时不使用 Spring Boot，只关注 Java、编译、运行和测试。
+这是贯穿整个学习路线的练习项目，包含 Java 基础练习和一个可通过 HTTP 调用的 Spring Boot 任务接口。
 
 ## 第一课结构
 
 ```text
 src/main/java/com/example/lesson01/
-├── Main.java        程序入口
-├── Task.java        任务类
-└── TaskStatus.java  任务状态枚举
+├── TaskApplication.java  Spring Boot 启动入口
+├── cli/                  命令行示例
+├── domain/               任务、状态、优先级和统计模型
+├── service/              任务业务逻辑
+└── web/                  REST 接口、请求响应和异常处理
 
 src/test/java/com/example/lesson01/
-└── TaskTest.java    单元测试
+├── domain/               领域模型测试
+├── service/              业务逻辑测试
+└── web/                  REST 接口测试
 ```
 
 ## 使用 JDK 21
@@ -33,10 +37,39 @@ mvn -version
 
 ## 运行
 
+启动 HTTP 服务：
+
 ```bash
-mvn test
+mvn spring-boot:run
+```
+
+运行原来的命令行示例：
+
+```bash
 mvn compile exec:java
 ```
+
+运行测试：
+
+```bash
+mvn test
+```
+
+## Postman 创建任务
+
+- Method: `POST`
+- URL: `http://localhost:8080/api/tasks`
+- Header: `Content-Type: application/json`
+- Body 选择 `raw` 和 `JSON`：
+
+```json
+{
+  "title": "学习 Spring Boot",
+  "description": "使用 Postman 调用创建任务接口"
+}
+```
+
+创建成功返回 HTTP `201 Created`。任务目前保存在内存中，服务重启后会清空。
 
 ## 第一课练习
 

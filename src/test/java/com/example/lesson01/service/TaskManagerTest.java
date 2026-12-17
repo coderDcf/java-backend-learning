@@ -1,5 +1,8 @@
-package com.example.lesson01;
+package com.example.lesson01.service;
 
+import com.example.lesson01.domain.Task;
+import com.example.lesson01.domain.TaskStatistics;
+import com.example.lesson01.domain.TaskStatus;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;

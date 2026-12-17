@@ -1,4 +1,8 @@
-package com.example.lesson01;
+package com.example.lesson01.service;
+
+import com.example.lesson01.domain.Task;
+import com.example.lesson01.domain.TaskStatistics;
+import com.example.lesson01.domain.TaskStatus;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -10,7 +14,7 @@ import java.util.Set;
 public class TaskManager {
     private final List<Task> tasks = new ArrayList<>();
 
-    public void addTask(Task task) {
+    public synchronized void addTask(Task task) {
         Objects.requireNonNull(task, "任务不能为空");
 
         if (findByTitle(task.getTitle()).isPresent()) {
@@ -20,7 +24,7 @@ public class TaskManager {
         tasks.add(task);
     }
 
-    public void addTasks(List<Task> newTasks) {
+    public synchronized void addTasks(List<Task> newTasks) {
         Objects.requireNonNull(newTasks, "任务列表不能为空");
 
         Set<String> titles = new HashSet<>();
@@ -36,7 +40,7 @@ public class TaskManager {
         tasks.addAll(newTasks);
     }
 
-    public Optional<Task> findByTitle(String title) {
+    public synchronized Optional<Task> findByTitle(String title) {
         if (title == null || title.isBlank()) {
             return Optional.empty();
         }
@@ -46,7 +50,7 @@ public class TaskManager {
                 .findFirst();
     }
 
-    public List<Task> findByStatus(TaskStatus status) {
+    public synchronized List<Task> findByStatus(TaskStatus status) {
         if (status == null) {
             return List.of();
         }
@@ -56,7 +60,7 @@ public class TaskManager {
                 .toList();
     }
 
-    public TaskStatistics getStatistics() {
+    public synchronized TaskStatistics getStatistics() {
         int todo = 0;
         int inProgress = 0;
         int done = 0;

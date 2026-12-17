@@ -1,4 +1,8 @@
-package com.example.lesson01;
+package com.example.lesson01.cli;
+
+import com.example.lesson01.domain.Task;
+import com.example.lesson01.domain.TaskStatistics;
+import com.example.lesson01.service.TaskManager;
 
 public class Main {
     public static void main(String[] args) {
