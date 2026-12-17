@@ -97,6 +97,43 @@ class TaskManagerTest {
     }
 
     @Test
+    void shouldUpdateTaskStatusById() {
+        TaskManager manager = new TaskManager();
+        Task task = new Task("推进状态流转");
+        manager.addTask(task);
+
+        Task inProgress = manager.updateTaskStatus(task.getId(), TaskStatus.IN_PROGRESS);
+        Task done = manager.updateTaskStatus(task.getId(), TaskStatus.DONE);
+
+        assertEquals(task, inProgress);
+        assertEquals(TaskStatus.DONE, done.getStatus());
+        assertNotNull(done.getCompletedAt());
+    }
+
+    @Test
+    void shouldRejectInvalidTaskStatusTransition() {
+        TaskManager manager = new TaskManager();
+        Task task = new Task("不能跨越状态");
+        manager.addTask(task);
+
+        assertThrows(
+                IllegalStateException.class,
+                () -> manager.updateTaskStatus(task.getId(), TaskStatus.DONE)
+        );
+        assertEquals(TaskStatus.TODO, task.getStatus());
+    }
+
+    @Test
+    void shouldRejectUpdatingStatusForMissingTask() {
+        TaskManager manager = new TaskManager();
+
+        assertThrows(
+                TaskNotFoundException.class,
+                () -> manager.updateTaskStatus(99, TaskStatus.IN_PROGRESS)
+        );
+    }
+
+    @Test
     void shouldDeleteTaskById() {
         TaskManager manager = new TaskManager();
         Task task = new Task("学习 Java");

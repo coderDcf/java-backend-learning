@@ -43,6 +43,16 @@ mvn -version
 mvn spring-boot:run
 ```
 
+启动 React + TypeScript 前端（另开一个终端）：
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+浏览器访问 `http://localhost:5173`。开发服务器会将 `/api` 请求代理到运行在 `8080` 端口的后端。
+
 运行原来的命令行示例：
 
 ```bash

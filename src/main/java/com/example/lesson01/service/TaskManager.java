@@ -60,10 +60,7 @@ public class TaskManager {
     }
 
     public synchronized Task updateTask(long id, String title, String description) {
-        Task task = tasks.stream()
-                .filter(existingTask -> existingTask.getId() == id)
-                .findFirst()
-                .orElseThrow(() -> new TaskNotFoundException(id));
+        Task task = findById(id);
 
         boolean duplicateTitle = tasks.stream()
                 .anyMatch(existingTask -> existingTask != task
@@ -73,6 +70,23 @@ public class TaskManager {
         }
 
         task.updateDetails(title, description);
+        return task;
+    }
+
+    public synchronized Task updateTaskStatus(long id, TaskStatus status) {
+        Objects.requireNonNull(status, "任务状态不能为空");
+        Task task = findById(id);
+
+        if (task.getStatus() == status) {
+            return task;
+        }
+
+        switch (status) {
+            case TODO -> task.reopen();
+            case IN_PROGRESS -> task.start();
+            case DONE -> task.complete();
+            case CANCELLED -> task.cancel();
+        }
         return task;
     }
 
@@ -109,5 +123,12 @@ public class TaskManager {
         }
 
         return new TaskStatistics(tasks.size(), todo, inProgress, done);
+    }
+
+    private Task findById(long id) {
+        return tasks.stream()
+                .filter(task -> task.getId() == id)
+                .findFirst()
+                .orElseThrow(() -> new TaskNotFoundException(id));
     }
 }

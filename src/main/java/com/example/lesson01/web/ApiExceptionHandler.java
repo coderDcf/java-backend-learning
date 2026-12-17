@@ -29,6 +29,11 @@ public class ApiExceptionHandler {
         return error(HttpStatus.CONFLICT, exception.getMessage());
     }
 
+    @ExceptionHandler(IllegalStateException.class)
+    public ResponseEntity<ApiResponse<Void>> handleInvalidState(IllegalStateException exception) {
+        return error(HttpStatus.CONFLICT, exception.getMessage());
+    }
+
     @ExceptionHandler(TaskNotFoundException.class)
     public ResponseEntity<ApiResponse<Void>> handleNotFound(TaskNotFoundException exception) {
         return error(HttpStatus.NOT_FOUND, exception.getMessage());

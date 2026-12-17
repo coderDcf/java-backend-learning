@@ -49,6 +49,14 @@ public class TaskController {
         return ApiResponse.success(HttpStatus.OK, "更新成功");
     }
 
+    @PostMapping("/status")
+    public ApiResponse<TaskResponse> updateTaskStatus(
+            @Valid @RequestBody UpdateTaskStatusRequest request
+    ) {
+        Task task = taskManager.updateTaskStatus(request.id(), request.status());
+        return ApiResponse.success(HttpStatus.OK, "状态更新成功", TaskResponse.from(task));
+    }
+
     @DeleteMapping
     public ApiResponse<Void> deleteTask(@RequestParam long id) {
         taskManager.deleteById(id);
