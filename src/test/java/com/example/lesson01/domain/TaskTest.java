@@ -23,6 +23,23 @@ class TaskTest {
     }
 
     @Test
+    void shouldUpdateTitleAndDescription() {
+        Task task = new Task("学习 Java", "学习基础语法");
+
+        task.updateDetails("学习 Spring Boot", "编写 REST 接口");
+
+        assertEquals("学习 Spring Boot", task.getTitle());
+        assertEquals("编写 REST 接口", task.getDescription());
+    }
+
+    @Test
+    void shouldRejectBlankTitleWhenUpdating() {
+        Task task = new Task("学习 Java");
+
+        assertThrows(IllegalArgumentException.class, () -> task.updateDetails(" ", "无效更新"));
+    }
+
+    @Test
     void shouldMoveFromTodoToDone() {
         Task task = new Task("学习 Java 基础");
 

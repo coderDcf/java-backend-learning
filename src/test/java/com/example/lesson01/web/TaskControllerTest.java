@@ -8,7 +8,10 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 
+import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -21,6 +24,27 @@ class TaskControllerTest {
 
     @Autowired
     private ObjectMapper objectMapper;
+
+    @Test
+    void shouldGetTaskList() throws Exception {
+        mockMvc.perform(post("/api/tasks")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "title": "列表接口任务",
+                                  "description": "验证查询任务列表"
+                                }
+                                """))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(get("/api/tasks"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.message").value("查询成功"))
+                .andExpect(jsonPath("$.data").isArray())
+                .andExpect(jsonPath("$.data[*].title", hasItem("列表接口任务")));
+    }
 
     @Test
     void shouldCreateTask() throws Exception {
@@ -41,6 +65,38 @@ class TaskControllerTest {
                 .andExpect(jsonPath("$.data.description").value("使用 Postman 创建任务"))
                 .andExpect(jsonPath("$.data.status").value("TODO"))
                 .andExpect(jsonPath("$.data.priority").value("MEDIUM"));
+    }
+
+    @Test
+    void shouldUpdateTask() throws Exception {
+        String response = mockMvc.perform(post("/api/tasks")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "title": "待修改的任务",
+                                  "description": "修改前的介绍"
+                                }
+                                """))
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        long id = objectMapper.readTree(response).get("data").get("id").asLong();
+
+        mockMvc.perform(post("/api/tasks/update")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "id": %d,
+                                  "title": "修改后的任务",
+                                  "description": "修改后的介绍"
+                                }
+                                """.formatted(id)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.message").value("更新成功"))
+                .andExpect(jsonPath("$.data").value(nullValue()));
     }
 
     @Test

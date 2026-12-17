@@ -43,6 +43,60 @@ class TaskManagerTest {
     }
 
     @Test
+    void shouldFindAllTasks() {
+        TaskManager manager = new TaskManager();
+        Task firstTask = new Task("学习 Java");
+        Task secondTask = new Task("练习单元测试");
+        manager.addTasks(List.of(firstTask, secondTask));
+
+        assertEquals(List.of(firstTask, secondTask), manager.findAll());
+    }
+
+    @Test
+    void shouldReturnEmptyListWhenNoTasksExist() {
+        TaskManager manager = new TaskManager();
+
+        assertEquals(List.of(), manager.findAll());
+    }
+
+    @Test
+    void shouldUpdateTaskById() {
+        TaskManager manager = new TaskManager();
+        Task task = new Task("学习 Java", "学习基础语法");
+        manager.addTask(task);
+
+        Task updated = manager.updateTask(task.getId(), "学习 Spring Boot", "编写 REST 接口");
+
+        assertEquals(task, updated);
+        assertEquals("学习 Spring Boot", updated.getTitle());
+        assertEquals("编写 REST 接口", updated.getDescription());
+    }
+
+    @Test
+    void shouldRejectDuplicateTitleWhenUpdating() {
+        TaskManager manager = new TaskManager();
+        Task firstTask = new Task("学习 Java");
+        Task secondTask = new Task("练习单元测试");
+        manager.addTasks(List.of(firstTask, secondTask));
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> manager.updateTask(secondTask.getId(), "学习 Java", "重复标题")
+        );
+        assertEquals("练习单元测试", secondTask.getTitle());
+    }
+
+    @Test
+    void shouldRejectUpdatingMissingTask() {
+        TaskManager manager = new TaskManager();
+
+        assertThrows(
+                TaskNotFoundException.class,
+                () -> manager.updateTask(99, "学习 Java", "任务不存在")
+        );
+    }
+
+    @Test
     void shouldDeleteTaskById() {
         TaskManager manager = new TaskManager();
         Task task = new Task("学习 Java");

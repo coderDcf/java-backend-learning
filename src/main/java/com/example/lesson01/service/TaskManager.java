@@ -55,6 +55,27 @@ public class TaskManager {
                 .findFirst();
     }
 
+    public synchronized List<Task> findAll() {
+        return List.copyOf(tasks);
+    }
+
+    public synchronized Task updateTask(long id, String title, String description) {
+        Task task = tasks.stream()
+                .filter(existingTask -> existingTask.getId() == id)
+                .findFirst()
+                .orElseThrow(() -> new TaskNotFoundException(id));
+
+        boolean duplicateTitle = tasks.stream()
+                .anyMatch(existingTask -> existingTask != task
+                        && existingTask.getTitle().equals(title));
+        if (duplicateTitle) {
+            throw new IllegalArgumentException("任务标题不能重复");
+        }
+
+        task.updateDetails(title, description);
+        return task;
+    }
+
     public synchronized void deleteById(long id) {
         boolean removed = tasks.removeIf(task -> task.getId() == id);
         if (!removed) {

@@ -5,8 +5,8 @@ import java.util.Objects;
 
 public class Task {
     private Long id;
-    private final String title;
-    private final String description;
+    private String title;
+    private String description;
     private final Instant createdAt;
     private final TaskPriority priority;
     private Instant completedAt;
@@ -59,6 +59,14 @@ public class Task {
             throw new IllegalStateException("任务 ID 不能重复分配");
         }
         this.id = id;
+    }
+
+    public void updateDetails(String title, String description) {
+        if (title == null || title.isBlank()) {
+            throw new IllegalArgumentException("任务标题不能为空");
+        }
+        this.title = title;
+        this.description = description == null ? "" : description;
     }
 
     public Instant getCompletedAt() {
