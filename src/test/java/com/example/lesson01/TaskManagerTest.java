@@ -37,6 +37,47 @@ class TaskManagerTest {
     }
 
     @Test
+    void shouldAddMultipleTasks() {
+        TaskManager manager = new TaskManager();
+        Task firstTask = new Task("学习 Java");
+        Task secondTask = new Task("练习单元测试");
+
+        manager.addTasks(List.of(firstTask, secondTask));
+
+        assertEquals(firstTask, manager.findByTitle("学习 Java").orElseThrow());
+        assertEquals(secondTask, manager.findByTitle("练习单元测试").orElseThrow());
+    }
+
+    @Test
+    void shouldRejectBatchWhenTitleAlreadyExists() {
+        TaskManager manager = new TaskManager();
+        manager.addTask(new Task("学习 Java"));
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> manager.addTasks(List.of(
+                        new Task("练习单元测试"),
+                        new Task("学习 Java")
+                ))
+        );
+        assertTrue(manager.findByTitle("练习单元测试").isEmpty());
+    }
+
+    @Test
+    void shouldRejectDuplicateTitlesWithinBatch() {
+        TaskManager manager = new TaskManager();
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> manager.addTasks(List.of(
+                        new Task("学习 Java"),
+                        new Task("学习 Java")
+                ))
+        );
+        assertTrue(manager.findByTitle("学习 Java").isEmpty());
+    }
+
+    @Test
     void shouldFindAllTasksByStatus() {
         TaskManager manager = new TaskManager();
         Task firstTodo = new Task("学习 Java");
@@ -61,5 +102,33 @@ class TaskManagerTest {
 
         assertNotNull(doneTasks);
         assertTrue(doneTasks.isEmpty());
+    }
+
+    @Test
+    void shouldCalculateTaskStatistics() {
+        TaskManager manager = new TaskManager();
+        Task todo = new Task("待办任务");
+        Task inProgress = new Task("进行中的任务");
+        Task done = new Task("已完成任务");
+        Task cancelled = new Task("已取消任务");
+        inProgress.start();
+        done.start();
+        done.complete();
+        cancelled.cancel();
+        manager.addTasks(List.of(todo, inProgress, done, cancelled));
+
+        TaskStatistics statistics = manager.getStatistics();
+
+        assertEquals(4, statistics.total());
+        assertEquals(1, statistics.todo());
+        assertEquals(1, statistics.inProgress());
+        assertEquals(1, statistics.done());
+    }
+
+    @Test
+    void shouldReturnZeroStatisticsWhenNoTasksExist() {
+        TaskManager manager = new TaskManager();
+
+        assertEquals(new TaskStatistics(0, 0, 0, 0), manager.getStatistics());
     }
 }

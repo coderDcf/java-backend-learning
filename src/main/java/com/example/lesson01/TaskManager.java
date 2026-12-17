@@ -1,9 +1,11 @@
 package com.example.lesson01;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 public class TaskManager {
     private final List<Task> tasks = new ArrayList<>();
@@ -16,6 +18,22 @@ public class TaskManager {
         }
 
         tasks.add(task);
+    }
+
+    public void addTasks(List<Task> newTasks) {
+        Objects.requireNonNull(newTasks, "任务列表不能为空");
+
+        Set<String> titles = new HashSet<>();
+        tasks.forEach(task -> titles.add(task.getTitle()));
+
+        for (Task task : newTasks) {
+            Objects.requireNonNull(task, "任务不能为空");
+            if (!titles.add(task.getTitle())) {
+                throw new IllegalArgumentException("任务标题不能重复");
+            }
+        }
+
+        tasks.addAll(newTasks);
     }
 
     public Optional<Task> findByTitle(String title) {
@@ -36,5 +54,23 @@ public class TaskManager {
         return tasks.stream()
                 .filter(task -> task.getStatus() == status)
                 .toList();
+    }
+
+    public TaskStatistics getStatistics() {
+        int todo = 0;
+        int inProgress = 0;
+        int done = 0;
+
+        for (Task task : tasks) {
+            switch (task.getStatus()) {
+                case TODO -> todo++;
+                case IN_PROGRESS -> inProgress++;
+                case DONE -> done++;
+                case CANCELLED -> {
+                }
+            }
+        }
+
+        return new TaskStatistics(tasks.size(), todo, inProgress, done);
     }
 }
