@@ -19,6 +19,20 @@ class TaskManagerTest {
 
         Task found = manager.findByTitle("学习 Java").orElseThrow();
         assertEquals(task, found);
+        assertEquals(1L, found.getId());
+    }
+
+    @Test
+    void shouldAssignIncrementingIdsWhenAddingTasks() {
+        TaskManager manager = new TaskManager();
+        Task firstTask = new Task("学习 Java");
+        Task secondTask = new Task("练习单元测试");
+
+        manager.addTask(firstTask);
+        manager.addTask(secondTask);
+
+        assertEquals(1L, firstTask.getId());
+        assertEquals(2L, secondTask.getId());
     }
 
     @Test
@@ -26,6 +40,28 @@ class TaskManagerTest {
         TaskManager manager = new TaskManager();
 
         assertTrue(manager.findByTitle("不存在的任务").isEmpty());
+    }
+
+    @Test
+    void shouldDeleteTaskById() {
+        TaskManager manager = new TaskManager();
+        Task task = new Task("学习 Java");
+        manager.addTask(task);
+
+        manager.deleteById(task.getId());
+
+        assertTrue(manager.findByTitle("学习 Java").isEmpty());
+    }
+
+    @Test
+    void shouldRejectDeletingMissingTask() {
+        TaskManager manager = new TaskManager();
+
+        TaskNotFoundException exception = assertThrows(
+                TaskNotFoundException.class,
+                () -> manager.deleteById(99)
+        );
+        assertEquals("ID 为 99 的任务不存在", exception.getMessage());
     }
 
     @Test
@@ -49,6 +85,8 @@ class TaskManagerTest {
 
         assertEquals(firstTask, manager.findByTitle("学习 Java").orElseThrow());
         assertEquals(secondTask, manager.findByTitle("练习单元测试").orElseThrow());
+        assertEquals(1L, firstTask.getId());
+        assertEquals(2L, secondTask.getId());
     }
 
     @Test

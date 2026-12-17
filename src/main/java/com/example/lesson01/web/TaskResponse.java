@@ -7,6 +7,7 @@ import com.example.lesson01.domain.TaskStatus;
 import java.time.Instant;
 
 public record TaskResponse(
+        Long id,
         String title,
         String description,
         TaskStatus status,
@@ -16,6 +17,7 @@ public record TaskResponse(
 ) {
     static TaskResponse from(Task task) {
         return new TaskResponse(
+                task.getId(),
                 task.getTitle(),
                 task.getDescription(),
                 task.getStatus(),

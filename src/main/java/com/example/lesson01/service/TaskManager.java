@@ -13,6 +13,7 @@ import java.util.Set;
 
 public class TaskManager {
     private final List<Task> tasks = new ArrayList<>();
+    private long nextId = 1;
 
     public synchronized void addTask(Task task) {
         Objects.requireNonNull(task, "任务不能为空");
@@ -21,6 +22,7 @@ public class TaskManager {
             throw new IllegalArgumentException("任务标题不能重复");
         }
 
+        task.assignId(nextId++);
         tasks.add(task);
     }
 
@@ -37,7 +39,10 @@ public class TaskManager {
             }
         }
 
-        tasks.addAll(newTasks);
+        for (Task task : newTasks) {
+            task.assignId(nextId++);
+            tasks.add(task);
+        }
     }
 
     public synchronized Optional<Task> findByTitle(String title) {
@@ -48,6 +53,13 @@ public class TaskManager {
         return tasks.stream()
                 .filter(task -> task.getTitle().equals(title))
                 .findFirst();
+    }
+
+    public synchronized void deleteById(long id) {
+        boolean removed = tasks.removeIf(task -> task.getId() == id);
+        if (!removed) {
+            throw new TaskNotFoundException(id);
+        }
     }
 
     public synchronized List<Task> findByStatus(TaskStatus status) {

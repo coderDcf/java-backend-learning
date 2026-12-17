@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.Objects;
 
 public class Task {
+    private Long id;
     private final String title;
     private final String description;
     private final Instant createdAt;
@@ -44,6 +45,20 @@ public class Task {
 
     public Instant getCreatedAt() {
         return createdAt;
+    }
+
+    public Long getId() {
+        return id;
+    }
+
+    public void assignId(long id) {
+        if (id <= 0) {
+            throw new IllegalArgumentException("任务 ID 必须为正数");
+        }
+        if (this.id != null) {
+            throw new IllegalStateException("任务 ID 不能重复分配");
+        }
+        this.id = id;
     }
 
     public Instant getCompletedAt() {
@@ -87,8 +102,8 @@ public class Task {
 
     @Override
     public String toString() {
-        return "Task{title='%s', description='%s', status=%s}"
-                .formatted(title, description, status);
+        return "Task{id=%s, title='%s', description='%s', status=%s}"
+                .formatted(id, title, description, status);
     }
 
     @Override
