@@ -1,6 +1,5 @@
 package com.example.lesson01.web;
 
-import com.example.lesson01.service.TaskNotFoundException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -32,11 +31,6 @@ public class ApiExceptionHandler {
     @ExceptionHandler(IllegalStateException.class)
     public ResponseEntity<ApiResponse<Void>> handleInvalidState(IllegalStateException exception) {
         return error(HttpStatus.CONFLICT, exception.getMessage());
-    }
-
-    @ExceptionHandler(TaskNotFoundException.class)
-    public ResponseEntity<ApiResponse<Void>> handleNotFound(TaskNotFoundException exception) {
-        return error(HttpStatus.NOT_FOUND, exception.getMessage());
     }
 
     @ExceptionHandler(MissingServletRequestParameterException.class)

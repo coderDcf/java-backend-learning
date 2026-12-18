@@ -1,0 +1,30 @@
+spring:
+  config:
+    import: optional:file:.env[.properties]
+  application:
+    name: java-learning-assistant
+  datasource:
+    url: jdbc:h2:file:./.data/learning-assistant;MODE=MySQL;DATABASE_TO_LOWER=TRUE;AUTO_SERVER=TRUE
+    username: sa
+    password:
+    driver-class-name: org.h2.Driver
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    enabled: true
+  ai:
+    openai:
+      api-key: ${DASHSCOPE_API_KEY}
+      base-url: https://token-plan.maas.qianwenaiapi.com/compatible-mode
+      chat:
+        options:
+          model: ${QWEN_MODEL:qwen3.7-plus}
+          temperature: 0.4
+
+app:
+  ai:
+    provider: ${AI_PROVIDER:qwen}
+    model: ${QWEN_MODEL:qwen3.7-plus}
+    api-key: ${DASHSCOPE_API_KEY:}

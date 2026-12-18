@@ -1,24 +1,20 @@
-# Taskflow 前端
+# Java 后端学习助手前端
 
-基于 React、TypeScript 和 Vite 的任务管理前端，对接仓库根目录中的 Spring Boot API。
+基于 React、TypeScript 和 Vite 的学习助手界面，对接仓库根目录中的 Spring Boot API。
 
 ## 本地运行
 
-先在仓库根目录启动后端：
+前端要求 Node.js 20.19 或更高版本：
 
 ```bash
-mvn spring-boot:run
-```
-
-再打开另一个终端启动前端：
-
-```bash
-cd frontend
+nvm use
 npm install
 npm run dev
 ```
 
 浏览器访问 <http://localhost:5173>。Vite 会把 `/api` 请求代理到 <http://localhost:8080>。
+
+智能对话页面通过 `POST /api/assistant/messages` 读取 SSE 流，模型设置页面用于查询和切换可用模型。
 
 ## 构建
 

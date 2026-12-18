@@ -1,33 +1,37 @@
-# Java 后端学习项目
+# Java 后端学习助手
 
-这是贯穿整个学习路线的练习项目，包含 Java 基础练习和一个可通过 HTTP 调用的 Spring Boot 任务接口。
+用于学习 Java 后端与 Agent 工程实践的全栈项目，提供基于 Spring Boot、Spring AI 和 React 的流式智能对话与模型切换功能。
 
-## 第一课结构
+## 技术栈
+
+- JDK 21
+- Spring Boot 3.5.16
+- Spring AI 1.1.8（通过 OpenAI 兼容接口调用千问）
+- React 19 + TypeScript + Vite
+- MySQL 8.4
+- H2（本地开发和测试）
+
+数据库迁移包含 Agent、会话、消息、知识库、Skill、MCP Server 和工具执行记录的基础表。
+
+## 项目结构
 
 ```text
 src/main/java/com/example/lesson01/
-├── TaskApplication.java  Spring Boot 启动入口
-├── cli/                  命令行示例
-├── domain/               任务、状态、优先级和统计模型
-├── service/              任务业务逻辑
-└── web/                  REST 接口、请求响应和异常处理
+├── LearningAssistantApplication.java  Spring Boot 启动入口
+├── agent/                             助手、模型选择和 HTTP 接口
+└── web/                               通用 API 响应与异常处理
 
 src/test/java/com/example/lesson01/
-├── domain/               领域模型测试
-├── service/              业务逻辑测试
-└── web/                  REST 接口测试
+└── agent/                             助手接口测试
+
+frontend/src/
+├── api/                               对话与模型 API
+└── components/                        对话和模型设置界面
 ```
 
-## 使用 JDK 21
+## 本地运行
 
-在当前终端执行：
-
-```bash
-export JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home
-export PATH="/opt/homebrew/opt/openjdk@21/bin:$PATH"
-```
-
-验证环境：
+确认本地使用 JDK 21：
 
 ```bash
 java -version
@@ -35,15 +39,15 @@ javac -version
 mvn -version
 ```
 
-## 运行
-
-启动 HTTP 服务：
+使用本地 stub 启动后端，无需调用外部模型：
 
 ```bash
+export AI_PROVIDER=stub
+export DASHSCOPE_API_KEY=unused
 mvn spring-boot:run
 ```
 
-启动 React + TypeScript 前端（另开一个终端）：
+另开终端启动前端：
 
 ```bash
 cd frontend
@@ -51,53 +55,63 @@ npm install
 npm run dev
 ```
 
-浏览器访问 `http://localhost:5173`。开发服务器会将 `/api` 请求代理到运行在 `8080` 端口的后端。
+访问 <http://localhost:5173>。Vite 会把 `/api` 请求代理到 <http://localhost:8080>。
 
-运行原来的命令行示例：
+接入千问时设置：
 
 ```bash
-mvn compile exec:java
+export AI_PROVIDER=qwen
+export DASHSCOPE_API_KEY=你的百炼_API_Key
+export QWEN_MODEL=qwen3.7-plus
+mvn spring-boot:run
 ```
 
-运行测试：
+API Key 只放在环境变量或 IDE Run Configuration 中，不要写入配置文件或提交到 Git。
+
+## MySQL
+
+本地配置会从仓库根目录的 `.env` 自动加载。该文件已被 Git 忽略，仅用于保存本机数据库连接信息。
+
+创建本地数据库和应用账号：
+
+```sql
+CREATE DATABASE java_learning_assistant
+  CHARACTER SET utf8mb4
+  COLLATE utf8mb4_0900_ai_ci;
+
+CREATE USER 'java_learning'@'localhost' IDENTIFIED BY '替换为本地密码';
+GRANT ALL PRIVILEGES ON java_learning_assistant.* TO 'java_learning'@'localhost';
+FLUSH PRIVILEGES;
+```
+
+使用 MySQL profile 启动：
+
+```bash
+mvn spring-boot:run -Dspring-boot.run.profiles=mysql
+```
+
+Flyway 会自动执行 `src/main/resources/db/migration` 中的迁移。未启用 `mysql` profile 时，数据保存在仓库的 `.data/` 目录中。
+
+## 接口
+
+- `GET /api/assistant/status`：查看当前模型 provider、模型名和配置状态。
+- `POST /api/assistant/messages`：发送消息，返回 `text/event-stream`。
+- `GET /api/assistant/models`：读取 Token Plan 可用的文本模型。
+- `PUT /api/assistant/model`：切换当前模型，选择会保存在数据库中并立即生效。
+- `GET /api/assistant/sessions`：读取历史会话列表。
+- `GET /api/assistant/sessions/{sessionId}/messages`：读取指定会话的消息。
+
+每次会话使用一个 `sessionId`，每轮用户问题与助手回答共享一个 `taskId`。新 ID 使用 22 位 Base64URL 编码的 128-bit 随机值，并由数据库唯一索引最终防重。对话首页会展示历史会话，选择后可加载原消息并携带完整上下文继续对话。
+
+流事件类型：
+
+- `message.delta`：回答增量。
+- `message.completed`：回答结束。
+- `error`：模型配置或调用失败。
+
+## 验证
 
 ```bash
 mvn test
+cd frontend && npm run build
 ```
-
-## Postman 创建任务
-
-- Method: `POST`
-- URL: `http://localhost:8080/api/tasks`
-- Header: `Content-Type: application/json`
-- Body 选择 `raw` 和 `JSON`：
-
-```json
-{
-  "title": "学习 Spring Boot",
-  "description": "使用 Postman 调用创建任务接口"
-}
-```
-
-创建成功返回 HTTP `201 Created`。任务目前保存在内存中，服务重启后会清空。
-
-## 第一课练习
-
-1. 给 `Task` 增加一个 `description` 字段。
-2. 增加 `getDescription()` 方法。
-3. 在 `Main` 中输出任务描述。
-4. 增加测试，验证新任务的初始状态是 `TODO`。
-5. 增加任务列表类
-    - 新建 TaskManager
-    - 支持添加任务
-    - 支持根据标题查找任务
-    - 不允许添加标题重复的任务
-
-6. 按状态筛选任务
-    - 在 TaskManager 中增加 findByStatus(TaskStatus status)
-    - 返回所有符合状态的任务
-    - 没有匹配任务时返回空列表，而不是 null
-
-7. 生成任务统计信息
-    - 统计任务总数、待办数、进行中数量和已完成数量
-    - 可以先在 Main 中打印统计结果
