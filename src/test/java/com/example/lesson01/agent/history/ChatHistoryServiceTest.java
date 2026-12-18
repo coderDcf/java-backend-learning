@@ -1,5 +1,6 @@
 package com.example.lesson01.agent.history;
 
+import com.example.lesson01.agent.TokenUsageDetails;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -45,5 +46,20 @@ class ChatHistoryServiceTest {
                         tuple("ASSISTANT", "assistant-5"),
                         tuple("USER", "user-6")
                 );
+    }
+
+    @Test
+    void shouldPersistTokenUsageOnAssistantMessage() {
+        String uniqueId = UUID.randomUUID().toString();
+        String sessionId = "session-usage-" + uniqueId;
+        String taskId = "task-usage-" + uniqueId;
+        TokenUsageDetails usage = new TokenUsageDetails(128, 32, 160);
+
+        chatHistoryService.startTurn(sessionId, taskId, "解释一下依赖注入");
+        chatHistoryService.saveAssistantMessage(sessionId, taskId, "依赖注入是一种设计模式。", usage);
+
+        StoredChatMessage assistantMessage = chatHistoryService.getMessages(sessionId).getLast();
+        assertThat(assistantMessage.role()).isEqualTo("ASSISTANT");
+        assertThat(assistantMessage.usage()).isEqualTo(usage);
     }
 }

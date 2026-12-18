@@ -1,6 +1,6 @@
-# Java 后端学习助手
+# 英雄联盟介绍助手
 
-用于学习 Java 后端与 Agent 工程实践的全栈项目，提供基于 Spring Boot、Spring AI 和 React 的流式智能对话与模型切换功能。
+基于 Spring Boot、Spring AI 和 React 的英雄联盟介绍 Agent，提供流式智能对话、模型切换与本地工具调用功能。
 
 ## 技术栈
 
@@ -12,6 +12,15 @@
 - H2（本地开发和测试）
 
 数据库迁移包含 Agent、会话、消息、知识库、Skill、MCP Server 和工具执行记录的基础表。
+
+当前内置四个只读工具：
+
+- `get_league_of_legends_overview`：介绍基础玩法、地图和获胜条件。
+- `get_lol_position_guide`：查询上路、打野、中路、下路或辅助的职责。
+- `get_lol_match_phase_guide`：查询前期、中期或后期的主要目标和常见错误。
+- `explain_lol_term`：解释补刀、Gank、视野、控线等常见术语。
+
+工具请求、结果、状态、来源、开始时间和耗时会写入 `tool_execution`，并随历史消息接口返回。千问每轮回复的输入、输出和总 Token 用量会写入对应的助手消息，并在实时对话和历史会话中展示。
 
 ## 项目结构
 
@@ -42,9 +51,8 @@ mvn -version
 使用本地 stub 启动后端，无需调用外部模型：
 
 ```bash
-export AI_PROVIDER=stub
 export DASHSCOPE_API_KEY=unused
-mvn spring-boot:run
+mvn spring-boot:run -Dspring-boot.run.arguments=--app.ai.provider=stub
 ```
 
 另开终端启动前端：
@@ -60,7 +68,6 @@ npm run dev
 接入千问时设置：
 
 ```bash
-export AI_PROVIDER=qwen
 export DASHSCOPE_API_KEY=你的百炼_API_Key
 export QWEN_MODEL=qwen3.7-plus
 mvn spring-boot:run
@@ -100,14 +107,21 @@ Flyway 会自动执行 `src/main/resources/db/migration` 中的迁移。未启�
 - `PUT /api/assistant/model`：切换当前模型，选择会保存在数据库中并立即生效。
 - `GET /api/assistant/sessions`：读取历史会话列表。
 - `GET /api/assistant/sessions/{sessionId}/messages`：读取指定会话的消息。
+- `DELETE /api/assistant/sessions/{sessionId}`：物理删除会话、消息和关联工具执行记录。
 
 每次会话使用一个 `sessionId`，每轮用户问题与助手回答共享一个 `taskId`。新 ID 使用 22 位 Base64URL 编码的 128-bit 随机值，并由数据库唯一索引最终防重。对话首页会展示历史会话，选择后可加载原消息并携带完整上下文继续对话。
 
 流事件类型：
 
 - `message.delta`：回答增量。
+- `message.usage`：本轮累计 Token 用量。
+- `tool.started`：工具开始执行。
+- `tool.completed`：工具执行成功。
+- `tool.failed`：工具执行失败。
 - `message.completed`：回答结束。
 - `error`：模型配置或调用失败。
+
+可以发送“英雄联盟怎么玩，获胜条件是什么？”验证游戏概览工具，或发送“打野主要负责什么？”验证带参数的分路工具。`stub` 模式会执行真实工具并返回固定格式的本地回答；千问模式则由模型决定是否调用工具，并结合工具结果生成最终回答。对话页面会展示可展开的工具详情；重新打开历史会话时，工具参数、结果和耗时仍然可见。
 
 ## 验证
 

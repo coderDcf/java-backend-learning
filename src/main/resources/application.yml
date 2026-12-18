@@ -25,6 +25,6 @@ spring:
 
 app:
   ai:
-    provider: ${AI_PROVIDER:qwen}
+    provider: qwen
     model: ${QWEN_MODEL:qwen3.7-plus}
     api-key: ${DASHSCOPE_API_KEY:}

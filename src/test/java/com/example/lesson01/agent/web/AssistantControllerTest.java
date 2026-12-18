@@ -10,6 +10,7 @@ import org.springframework.test.web.servlet.MvcResult;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -31,6 +32,17 @@ class AssistantControllerTest {
                 .andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.data.provider").value("stub"))
                 .andExpect(jsonPath("$.data.configured").value(true));
+    }
+
+    @Test
+    void shouldListRegisteredTools() throws Exception {
+        mockMvc.perform(get("/api/assistant/tools"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(4))
+                .andExpect(jsonPath("$.data[0].name").isString())
+                .andExpect(jsonPath("$.data[0].description").isNotEmpty())
+                .andExpect(jsonPath("$.data[0].sourceType").value("LOCAL"))
+                .andExpect(jsonPath("$.data[0].inputSchema").isNotEmpty());
     }
 
     @Test
@@ -107,6 +119,72 @@ class AssistantControllerTest {
     }
 
     @Test
+    void shouldPhysicallyDeleteConversation() throws Exception {
+        MvcResult result = mockMvc.perform(post("/api/assistant/messages")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .accept(MediaType.TEXT_EVENT_STREAM, MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "sessionId": "session-delete-0001",
+                                  "taskId": "task-delete-0001",
+                                  "message": "准备删除的会话"
+                                }
+                                """))
+                .andExpect(request().asyncStarted())
+                .andReturn();
+        mockMvc.perform(asyncDispatch(result)).andExpect(status().isOk());
+
+        mockMvc.perform(delete("/api/assistant/sessions/session-delete-0001"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.message").value("会话已删除"));
+
+        mockMvc.perform(get("/api/assistant/sessions/session-delete-0001/messages"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(0));
+    }
+
+    @Test
+    void shouldStreamLocalToolLifecycle() throws Exception {
+        MvcResult result = mockMvc.perform(post("/api/assistant/messages")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .accept(MediaType.TEXT_EVENT_STREAM, MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "sessionId": "session-tool-0001",
+                                  "taskId": "task-tool-0001",
+                                  "message": "英雄联盟怎么玩，获胜条件是什么？"
+                                }
+                                """))
+                .andExpect(request().asyncStarted())
+                .andReturn();
+
+        mockMvc.perform(asyncDispatch(result))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("tool.started")))
+                .andExpect(content().string(containsString("tool.completed")))
+                .andExpect(content().string(containsString("get_league_of_legends_overview")))
+                .andExpect(content().string(containsString("\"sourceType\":\"LOCAL\"")))
+                .andExpect(content().string(containsString("\"status\":\"SUCCESS\"")))
+                .andExpect(content().string(containsString("\"request\":\"{}\"")))
+                .andExpect(content().string(containsString("\"durationMs\":")))
+                .andExpect(content().string(containsString("召唤师峡谷")))
+                .andExpect(content().string(containsString("message.completed")));
+
+        mockMvc.perform(get("/api/assistant/sessions/session-tool-0001/messages"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[1].role").value("ASSISTANT"))
+                .andExpect(jsonPath("$.data[1].tools.length()").value(1))
+                .andExpect(jsonPath("$.data[1].tools[0].name").value("get_league_of_legends_overview"))
+                .andExpect(jsonPath("$.data[1].tools[0].sourceType").value("LOCAL"))
+                .andExpect(jsonPath("$.data[1].tools[0].status").value("SUCCESS"))
+                .andExpect(jsonPath("$.data[1].tools[0].request").value("{}"))
+                .andExpect(jsonPath("$.data[1].tools[0].response").value(containsString("召唤师峡谷")))
+                .andExpect(jsonPath("$.data[1].tools[0].durationMs").isNumber())
+                .andExpect(jsonPath("$.data[1].tools[0].startedAt").isString());
+    }
+
+    @Test
     void shouldListStubModels() throws Exception {
         mockMvc.perform(get("/api/assistant/models"))
                 .andExpect(status().isOk())
@@ -140,5 +218,38 @@ class AssistantControllerTest {
                                 """))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.message").value("当前 Token Plan 不支持模型: wan2.7-image"));
+    }
+
+    @Test
+    void shouldReadAndUpdateSystemPrompt() throws Exception {
+        mockMvc.perform(get("/api/assistant/system-prompt"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.systemPrompt").isNotEmpty())
+                .andExpect(jsonPath("$.data.updatedAt").isString());
+
+        mockMvc.perform(put("/api/assistant/system-prompt")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "systemPrompt": "你是一名专注于 Java 后端工程实践的学习助手。"
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.message").value("系统提示词已保存"))
+                .andExpect(jsonPath("$.data.systemPrompt")
+                        .value("你是一名专注于 Java 后端工程实践的学习助手。"));
+    }
+
+    @Test
+    void shouldRejectBlankSystemPrompt() throws Exception {
+        mockMvc.perform(put("/api/assistant/system-prompt")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "systemPrompt": " "
+                                }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("系统提示词不能为空"));
     }
 }

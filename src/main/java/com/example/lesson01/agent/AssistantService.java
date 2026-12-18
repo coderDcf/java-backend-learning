@@ -6,7 +6,11 @@ import reactor.core.publisher.Flux;
 import java.util.List;
 
 public interface AssistantService {
-    Flux<String> streamReply(List<ChatPromptMessage> messages);
+    Flux<AssistantReplyEvent> streamReply(
+            String sessionId,
+            String taskId,
+            List<ChatPromptMessage> messages
+    );
 
     String provider();
 }

@@ -1,66 +1,83 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { Alert, Button, Empty, Flex, Input, Spin, Tooltip, Typography } from 'antd'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Alert, Button, Empty, Flex, Input, Popconfirm, Spin, Tooltip, Typography } from 'antd'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import {
-  ApiOutlined,
   BookOutlined,
-  BugOutlined,
+  CheckOutlined,
+  CheckCircleOutlined,
   CloseOutlined,
-  CodeOutlined,
+  CloseCircleOutlined,
+  CompassOutlined,
+  CopyOutlined,
+  DeleteOutlined,
   HistoryOutlined,
+  LoadingOutlined,
   MenuFoldOutlined,
   PlusOutlined,
   ReloadOutlined,
+  RightOutlined,
   RobotOutlined,
   SearchOutlined,
   SendOutlined,
   StopOutlined,
+  ToolOutlined,
+  ThunderboltOutlined,
+  UserOutlined,
 } from '@ant-design/icons'
 import { streamAssistantMessage } from '../api/chat'
+import type { ToolExecutionDetails, ToolExecutionStatus } from '../api/toolExecution'
+import type { TokenUsageDetails } from '../api/tokenUsage'
 import {
+  deleteConversation,
   getConversationMessages,
   getConversations,
   type ConversationSummary,
 } from '../api/history'
 import { createCompactId } from '../utils/ids'
+import { getToolDisplayName } from '../utils/toolLabels'
 import { BlurText } from './BlurText'
 import ElectricBorder from './ElectricBorder'
 import GlowCursor from './GlowCursor'
 
 const { Paragraph, Text, Title } = Typography
-const ACTIVE_SESSION_KEY = 'java-learning-assistant.session-id'
+const ACTIVE_SESSION_KEY = 'lol-guide-assistant.session-id'
 
 interface ChatMessage {
   id: string
   role: 'user' | 'assistant'
   content: string
   taskId: string
+  createdAt: string
+  usage?: TokenUsageDetails | null
+  tools?: ToolActivity[]
 }
+
+type ToolActivity = ToolExecutionDetails
 
 const STARTERS = [
   {
-    icon: <CodeOutlined />,
-    title: '解释一段代码',
-    prompt: '帮我解释 Spring Boot 中依赖注入的工作原理',
+    icon: <UserOutlined />,
+    title: '认识一位英雄',
+    prompt: '介绍一下亚索的背景、定位和核心玩法',
     tone: 'blue',
   },
   {
-    icon: <BugOutlined />,
-    title: '定位一个问题',
-    prompt: 'Java 服务出现空指针异常时，应该怎样系统排查？',
+    icon: <ThunderboltOutlined />,
+    title: '了解技能机制',
+    prompt: '详细介绍拉克丝的技能和连招思路',
     tone: 'red',
   },
   {
-    icon: <ApiOutlined />,
-    title: '设计后端接口',
-    prompt: '帮我设计一个图书管理系统的 RESTful API',
+    icon: <CompassOutlined />,
+    title: '选择分路定位',
+    prompt: '英雄联盟五个位置分别适合什么类型的玩家？',
     tone: 'green',
   },
   {
     icon: <BookOutlined />,
-    title: '制定学习计划',
-    prompt: '为我制定一份四周的 Spring Boot 入门学习计划',
+    title: '快速入门游戏',
+    prompt: '给刚接触英雄联盟的新手介绍基础玩法和获胜条件',
     tone: 'gold',
   },
 ] as const
@@ -83,6 +100,127 @@ function formatTime(value: string): string {
   }).format(new Date(value))
 }
 
+function formatMessageTime(value: string): string {
+  const date = new Date(value)
+  const now = new Date()
+  const isToday = date.getFullYear() === now.getFullYear()
+    && date.getMonth() === now.getMonth()
+    && date.getDate() === now.getDate()
+
+  return new Intl.DateTimeFormat('zh-CN', {
+    ...(isToday ? {} : { month: '2-digit', day: '2-digit' }),
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(date)
+}
+
+async function writeClipboardText(content: string): Promise<void> {
+  if (navigator.clipboard) {
+    try {
+      await navigator.clipboard.writeText(content)
+      return
+    } catch {
+      // Fall back for browsers that expose Clipboard API but deny direct access.
+    }
+  }
+
+  const textArea = document.createElement('textarea')
+  textArea.value = content
+  textArea.style.position = 'fixed'
+  textArea.style.opacity = '0'
+  document.body.appendChild(textArea)
+  textArea.select()
+  const copied = document.execCommand('copy')
+  textArea.remove()
+  if (!copied) throw new Error('复制失败')
+}
+
+function toolStatusLabel(status: ToolExecutionStatus): string {
+  if (status === 'SUCCESS') return '执行成功'
+  if (status === 'FAILED') return '执行失败'
+  return '执行中'
+}
+
+function toolStatusClass(status: ToolExecutionStatus): string {
+  if (status === 'SUCCESS') return 'completed'
+  if (status === 'FAILED') return 'failed'
+  return 'running'
+}
+
+function formatToolPayload(value: string | null): string {
+  if (!value) return '暂无数据'
+  try {
+    return JSON.stringify(JSON.parse(value), null, 2)
+  } catch {
+    return value
+  }
+}
+
+function formatToolStartedAt(value: string): string {
+  return new Intl.DateTimeFormat('zh-CN', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).format(new Date(value))
+}
+
+interface ToolExecutionPanelProps {
+  tool: ToolActivity
+  onToggle: (element: HTMLDetailsElement, open: boolean) => void
+}
+
+function ToolExecutionPanel({ tool, onToggle }: ToolExecutionPanelProps) {
+  const [open, setOpen] = useState(false)
+
+  return (
+    <details
+      className={`tool-activity tool-activity-${toolStatusClass(tool.status)}`}
+      open={open}
+      onToggle={(event) => {
+        const nextOpen = event.currentTarget.open
+        setOpen(nextOpen)
+        onToggle(event.currentTarget, nextOpen)
+      }}
+    >
+      <summary className="tool-activity-summary">
+        <span className="tool-activity-icon" aria-hidden="true">
+          {tool.status === 'RUNNING' && <LoadingOutlined spin />}
+          {tool.status === 'SUCCESS' && <CheckCircleOutlined />}
+          {tool.status === 'FAILED' && <CloseCircleOutlined />}
+        </span>
+        <ToolOutlined aria-hidden="true" />
+        <span className="tool-activity-name">{getToolDisplayName(tool.name)}</span>
+        <span className="tool-activity-status">{toolStatusLabel(tool.status)}</span>
+        <span className="tool-activity-duration">
+          {tool.durationMs === null ? '等待结果' : `${tool.durationMs} ms`}
+        </span>
+        <RightOutlined className="tool-activity-chevron" aria-hidden="true" />
+      </summary>
+      <div className="tool-activity-details">
+        <dl className="tool-activity-meta">
+          <div><dt>工具标识</dt><dd>{tool.name}</dd></div>
+          <div><dt>调用来源</dt><dd>{tool.sourceType}</dd></div>
+          <div><dt>开始时间</dt><dd>{formatToolStartedAt(tool.startedAt)}</dd></div>
+          <div><dt>执行耗时</dt><dd>{tool.durationMs === null ? '执行中' : `${tool.durationMs} ms`}</dd></div>
+        </dl>
+        <div className="tool-activity-payload">
+          <span>请求参数</span>
+          <pre>{formatToolPayload(tool.request)}</pre>
+        </div>
+        <div className="tool-activity-payload">
+          <span>{tool.status === 'FAILED' ? '错误信息' : '执行结果'}</span>
+          <pre>{formatToolPayload(tool.response)}</pre>
+        </div>
+      </div>
+    </details>
+  )
+}
+
 export function ChatHome() {
   const [draft, setDraft] = useState('')
   const [messages, setMessages] = useState<ChatMessage[]>([])
@@ -94,9 +232,13 @@ export function ChatHome() {
   const [history, setHistory] = useState<ConversationSummary[]>([])
   const [historyLoading, setHistoryLoading] = useState(true)
   const [openingSessionId, setOpeningSessionId] = useState<string | null>(null)
+  const [deletingSessionId, setDeletingSessionId] = useState<string | null>(null)
   const [historyQuery, setHistoryQuery] = useState('')
   const [historyOpen, setHistoryOpen] = useState(false)
+  const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null)
   const activeRequest = useRef<AbortController | null>(null)
+  const copyResetTimer = useRef<number | null>(null)
+  const chatCanvasRef = useRef<HTMLDivElement | null>(null)
 
   const loadHistory = useCallback(async () => {
     setHistoryLoading(true)
@@ -116,6 +258,34 @@ export function ChatHome() {
 
   useEffect(() => () => {
     activeRequest.current?.abort()
+    if (copyResetTimer.current !== null) window.clearTimeout(copyResetTimer.current)
+  }, [])
+
+  useLayoutEffect(() => {
+    if (messages.length === 0) return
+    const canvas = chatCanvasRef.current
+    if (canvas) canvas.scrollTop = canvas.scrollHeight
+  }, [messages.length, sessionId])
+
+  const keepToolPanelVisible = useCallback((element: HTMLDetailsElement, open: boolean) => {
+    window.requestAnimationFrame(() => {
+      const canvas = chatCanvasRef.current
+      if (!canvas) return
+
+      const canvasRect = canvas.getBoundingClientRect()
+      const target = open ? element : element.querySelector('summary')
+      if (!target) return
+
+      const targetRect = target.getBoundingClientRect()
+      const viewportTop = canvasRect.top + 12
+      const viewportBottom = canvasRect.bottom - 12
+
+      if (targetRect.bottom > viewportBottom) {
+        canvas.scrollBy({ top: targetRect.bottom - viewportBottom })
+      } else if (targetRect.top < viewportTop) {
+        canvas.scrollBy({ top: targetRect.top - viewportTop })
+      }
+    })
   }, [])
 
   const submit = async (value = draft) => {
@@ -124,10 +294,11 @@ export function ChatHome() {
 
     const taskId = createCompactId()
     const assistantId = `${taskId}:assistant`
+    const createdAt = new Date().toISOString()
     setMessages((current) => [
       ...current,
-      { id: `${taskId}:user`, role: 'user', content, taskId },
-      { id: assistantId, role: 'assistant', content: '', taskId },
+      { id: `${taskId}:user`, role: 'user', content, taskId, createdAt },
+      { id: assistantId, role: 'assistant', content: '', taskId, createdAt },
     ])
     if (!conversationTitle) setConversationTitle(content)
     setDraft('')
@@ -147,6 +318,29 @@ export function ChatHome() {
             message.id === assistantId
               ? { ...message, content: message.content + delta }
               : message
+          )))
+        },
+        onToolEvent: (event) => {
+          if (!event.tool) return
+          const nextTool = event.tool
+          setMessages((current) => current.map((message) => {
+            if (message.id !== assistantId) return message
+
+            const tools = message.tools ?? []
+            const existingIndex = tools.findIndex((tool) => (
+              tool.id === nextTool.id
+            ))
+            if (existingIndex < 0) return { ...message, tools: [...tools, nextTool] }
+
+            return {
+              ...message,
+              tools: tools.map((tool, index) => index === existingIndex ? nextTool : tool),
+            }
+          }))
+        },
+        onUsage: (usage) => {
+          setMessages((current) => current.map((message) => (
+            message.id === assistantId ? { ...message, usage } : message
           )))
         },
       })
@@ -174,6 +368,9 @@ export function ChatHome() {
         role: message.role === 'ASSISTANT' ? 'assistant' : 'user',
         content: message.content,
         taskId: message.taskId,
+        createdAt: message.createdAt,
+        usage: message.usage,
+        tools: message.tools,
       })))
       setConversationTitle(session.title)
       setSessionId(session.sessionId)
@@ -203,11 +400,38 @@ export function ChatHome() {
     void loadHistory()
   }
 
+  const deleteHistoryConversation = async (session: ConversationSummary) => {
+    if (deletingSessionId !== null || responding) return
+
+    setDeletingSessionId(session.sessionId)
+    setHistoryError(null)
+    try {
+      await deleteConversation(session.sessionId)
+      setHistory((current) => current.filter((item) => item.sessionId !== session.sessionId))
+      if (session.sessionId === sessionId) startNewConversation()
+    } catch (deleteError) {
+      setHistoryError(deleteError instanceof Error ? deleteError.message : '历史对话删除失败')
+    } finally {
+      setDeletingSessionId(null)
+    }
+  }
+
   const showWelcome = messages.length === 0
   const filteredHistory = history.filter((session) => (
     `${session.title} ${session.lastMessage}`.toLocaleLowerCase()
       .includes(historyQuery.trim().toLocaleLowerCase())
   ))
+
+  const copyQuestion = async (message: ChatMessage) => {
+    try {
+      await writeClipboardText(message.content)
+      setCopiedMessageId(message.id)
+      if (copyResetTimer.current !== null) window.clearTimeout(copyResetTimer.current)
+      copyResetTimer.current = window.setTimeout(() => setCopiedMessageId(null), 1600)
+    } catch {
+      setCopiedMessageId(null)
+    }
+  }
 
   return (
     <main className="chat-home">
@@ -289,22 +513,47 @@ export function ChatHome() {
           ) : (
             <div className="history-panel-list">
               {filteredHistory.map((session) => (
-                <button
-                  type="button"
+                <div
                   key={session.sessionId}
                   className={`history-panel-row${session.sessionId === sessionId && messages.length > 0 ? ' is-active' : ''}`}
-                  disabled={openingSessionId !== null}
-                  onClick={() => void openConversation(session)}
                 >
-                  <span className="history-panel-row-main">
-                    <span className="history-panel-row-title">
-                      {openingSessionId === session.sessionId && <Spin size="small" />}
-                      {session.title}
+                  <button
+                    type="button"
+                    className="history-panel-open"
+                    disabled={openingSessionId !== null || deletingSessionId !== null}
+                    onClick={() => void openConversation(session)}
+                  >
+                    <span className="history-panel-row-main">
+                      <span className="history-panel-row-title">
+                        {openingSessionId === session.sessionId && <Spin size="small" />}
+                        {session.title}
+                      </span>
+                      <span className="history-panel-row-preview">{session.lastMessage}</span>
                     </span>
-                    <span className="history-panel-row-preview">{session.lastMessage}</span>
-                  </span>
-                  <span className="history-panel-row-time">{formatTime(session.updatedAt)}</span>
-                </button>
+                    <span className="history-panel-row-time">{formatTime(session.updatedAt)}</span>
+                  </button>
+                  <Popconfirm
+                    title="删除这个对话？"
+                    description="消息和工具调用记录将永久删除。"
+                    okText="删除"
+                    cancelText="取消"
+                    okButtonProps={{ danger: true }}
+                    placement="right"
+                    onConfirm={() => deleteHistoryConversation(session)}
+                  >
+                    <Tooltip title="删除对话">
+                      <Button
+                        className="history-delete-button"
+                        type="text"
+                        danger
+                        icon={<DeleteOutlined />}
+                        loading={deletingSessionId === session.sessionId}
+                        disabled={responding || deletingSessionId !== null}
+                        aria-label={`删除对话：${session.title}`}
+                      />
+                    </Tooltip>
+                  </Popconfirm>
+                </div>
               ))}
             </div>
           )}
@@ -323,7 +572,7 @@ export function ChatHome() {
             </Tooltip>
             <div className="chat-stage-title">
               <Text strong>{conversationTitle || '新对话'}</Text>
-              <Text>Java 后端学习助手</Text>
+              <Text>英雄联盟介绍助手</Text>
             </div>
             <span className="assistant-online"><span /> 在线</span>
           </header>
@@ -340,17 +589,17 @@ export function ChatHome() {
             theme="dark"
           >
             <div className="chat-glow-layout">
-              <div className="chat-canvas">
+              <div className="chat-canvas" ref={chatCanvasRef}>
             {showWelcome ? (
               <section className="chat-welcome" aria-labelledby="chat-title">
                 <div className="assistant-symbol" aria-hidden="true">
                   <RobotOutlined />
                   <span className="assistant-status" />
                 </div>
-                <Text className="welcome-kicker">Java 后端学习助手</Text>
-                <Title id="chat-title" level={1}>今天想解决什么问题？</Title>
+                <Text className="welcome-kicker">英雄联盟介绍助手</Text>
+                <Title id="chat-title" level={1}>今天想了解什么？</Title>
                 <Paragraph className="welcome-copy">
-                  从代码、报错或一个还没理清的概念开始。
+                  从英雄背景、技能机制、分路定位或游戏玩法开始。
                 </Paragraph>
 
                 <div className="starter-grid" aria-label="常用对话开场">
@@ -373,28 +622,63 @@ export function ChatHome() {
               </section>
             ) : (
               <section className="conversation" aria-label="对话内容" aria-live="polite">
-                {messages.filter((message) => message.content).map((message) => (
+                {messages.filter((message) => message.content || message.tools?.length).map((message) => (
                   <div className={`message-row message-${message.role}`} key={message.id}>
                     {message.role === 'assistant' && (
                       <span className="message-avatar" aria-hidden="true"><RobotOutlined /></span>
                     )}
-                    <div className="message-content">
-                      {message.role === 'assistant' ? (
-                        <div className="markdown-content">
-                          <ReactMarkdown
-                            remarkPlugins={[remarkGfm]}
-                            components={{
-                              a: ({ node: _node, ...props }) => (
-                                <a {...props} target="_blank" rel="noreferrer" />
-                              ),
-                            }}
-                          >
-                            {message.content}
-                          </ReactMarkdown>
-                        </div>
-                      ) : (
-                        <Text>{message.content}</Text>
-                      )}
+                    <div className="message-stack">
+                      <div className="message-content">
+                        {message.tools && message.tools.length > 0 && (
+                          <div className="tool-activity-list" aria-label="工具调用状态">
+                            {message.tools.map((tool) => (
+                              <ToolExecutionPanel
+                                key={tool.id}
+                                tool={tool}
+                                onToggle={keepToolPanelVisible}
+                              />
+                            ))}
+                          </div>
+                        )}
+                        {message.role === 'assistant' ? (
+                          message.content && <div className="markdown-content">
+                            <ReactMarkdown
+                              remarkPlugins={[remarkGfm]}
+                              components={{
+                                a: ({ node: _node, ...props }) => (
+                                  <a {...props} target="_blank" rel="noreferrer" />
+                                ),
+                              }}
+                            >
+                              {message.content}
+                            </ReactMarkdown>
+                          </div>
+                        ) : (
+                          <Text>{message.content}</Text>
+                        )}
+                      </div>
+                      <div className="message-meta">
+                        <time dateTime={message.createdAt}>{formatMessageTime(message.createdAt)}</time>
+                        {message.role === 'assistant' && message.usage && (
+                          <span className="message-token-usage">
+                            {message.usage.totalTokens} Token
+                            <span>输入 {message.usage.promptTokens}</span>
+                            <span>输出 {message.usage.completionTokens}</span>
+                          </span>
+                        )}
+                        {message.role === 'user' && (
+                          <Tooltip title={copiedMessageId === message.id ? '已复制' : '复制问题'}>
+                            <Button
+                              className="message-copy-button"
+                              type="text"
+                              size="small"
+                              icon={copiedMessageId === message.id ? <CheckOutlined /> : <CopyOutlined />}
+                              aria-label={copiedMessageId === message.id ? '问题已复制' : '复制问题'}
+                              onClick={() => void copyQuestion(message)}
+                            />
+                          </Tooltip>
+                        )}
+                      </div>
                     </div>
                   </div>
                 ))}
@@ -495,7 +779,7 @@ export function ChatHome() {
                 </Flex>
               </form>
             </ElectricBorder>
-            <Text type="secondary" className="composer-note">回答仅供学习参考，请核对关键代码与配置。</Text>
+            <Text type="secondary" className="composer-note">内容仅供游戏交流参考，请以当前版本与官方资料为准。</Text>
               </div>
             </div>
           </GlowCursor>

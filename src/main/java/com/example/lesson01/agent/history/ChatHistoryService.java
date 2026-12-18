@@ -1,5 +1,7 @@
 package com.example.lesson01.agent.history;
 
+import com.example.lesson01.agent.TokenUsageDetails;
+import com.example.lesson01.agent.tool.ToolExecutionDetails;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -7,6 +9,8 @@ import org.springframework.transaction.annotation.Transactional;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 @Service
 public class ChatHistoryService {
@@ -60,17 +64,35 @@ public class ChatHistoryService {
 
     @Transactional
     public void saveAssistantMessage(String sessionId, String taskId, String content) {
+        saveAssistantMessage(sessionId, taskId, content, null);
+    }
+
+    @Transactional
+    public void saveAssistantMessage(
+            String sessionId,
+            String taskId,
+            String content,
+            TokenUsageDetails usage
+    ) {
         Long conversationId = findConversationId(sessionId);
         if (conversationId == null) {
             throw new IllegalStateException("会话不存在: " + sessionId);
         }
 
         jdbcTemplate.update(
-                "INSERT INTO chat_message (conversation_id, task_id, role, content) VALUES (?, ?, ?, ?)",
+                """
+                INSERT INTO chat_message (
+                    conversation_id, task_id, role, content,
+                    prompt_tokens, completion_tokens, total_tokens
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
                 conversationId,
                 taskId,
                 "ASSISTANT",
-                content
+                content,
+                usage == null ? null : usage.promptTokens(),
+                usage == null ? null : usage.completionTokens(),
+                usage == null ? null : usage.totalTokens()
         );
         touchConversation(conversationId);
     }
@@ -100,9 +122,13 @@ public class ChatHistoryService {
     }
 
     public List<StoredChatMessage> getMessages(String sessionId) {
+        Map<String, List<StoredToolExecution>> toolsByTaskId = getToolExecutions(sessionId).stream()
+                .collect(Collectors.groupingBy(StoredToolExecution::taskId));
+
         return jdbcTemplate.query(
                 """
-                SELECT m.id, c.session_id, m.task_id, m.role, m.content, m.created_at
+                SELECT m.id, c.session_id, m.task_id, m.role, m.content, m.created_at,
+                       m.prompt_tokens, m.completion_tokens, m.total_tokens
                 FROM chat_message m
                 JOIN conversation c ON c.id = m.conversation_id
                 WHERE c.session_id = ?
@@ -114,7 +140,68 @@ public class ChatHistoryService {
                         resultSet.getString("task_id"),
                         resultSet.getString("role"),
                         resultSet.getString("content"),
-                        toLocalDateTime(resultSet.getTimestamp("created_at"))
+                        toLocalDateTime(resultSet.getTimestamp("created_at")),
+                        toTokenUsage(
+                                resultSet.getObject("prompt_tokens", Integer.class),
+                                resultSet.getObject("completion_tokens", Integer.class),
+                                resultSet.getObject("total_tokens", Integer.class)
+                        ),
+                        "ASSISTANT".equals(resultSet.getString("role"))
+                                ? toolsByTaskId.getOrDefault(
+                                        resultSet.getString("task_id"),
+                                        List.of()
+                                ).stream().map(StoredToolExecution::details).toList()
+                                : List.of()
+                ),
+                sessionId
+        );
+    }
+
+    @Transactional
+    public boolean deleteConversation(String sessionId) {
+        Long conversationId = findConversationId(sessionId);
+        if (conversationId == null) {
+            return false;
+        }
+
+        jdbcTemplate.update(
+                "DELETE FROM tool_execution WHERE conversation_id = ?",
+                conversationId
+        );
+        jdbcTemplate.update(
+                "DELETE FROM chat_message WHERE conversation_id = ?",
+                conversationId
+        );
+        return jdbcTemplate.update(
+                "DELETE FROM conversation WHERE id = ?",
+                conversationId
+        ) == 1;
+    }
+
+    private List<StoredToolExecution> getToolExecutions(String sessionId) {
+        return jdbcTemplate.query(
+                """
+                SELECT te.id, te.tool_name, te.source_type, te.status,
+                       te.request_json, te.response_json, te.duration_ms,
+                       te.created_at, m.task_id
+                FROM tool_execution te
+                JOIN chat_message m ON m.id = te.message_id
+                JOIN conversation c ON c.id = te.conversation_id
+                WHERE c.session_id = ?
+                ORDER BY te.created_at, te.id
+                """,
+                (resultSet, rowNumber) -> new StoredToolExecution(
+                        new ToolExecutionDetails(
+                                Long.toString(resultSet.getLong("id")),
+                                resultSet.getString("tool_name"),
+                                resultSet.getString("source_type"),
+                                resultSet.getString("status"),
+                                resultSet.getString("request_json"),
+                                resultSet.getString("response_json"),
+                                resultSet.getObject("duration_ms", Long.class),
+                                toLocalDateTime(resultSet.getTimestamp("created_at"))
+                        ),
+                        resultSet.getString("task_id")
                 ),
                 sessionId
         );
@@ -191,5 +278,20 @@ public class ChatHistoryService {
 
     private LocalDateTime toLocalDateTime(Timestamp timestamp) {
         return timestamp == null ? null : timestamp.toLocalDateTime();
+    }
+
+    private TokenUsageDetails toTokenUsage(
+            Integer promptTokens,
+            Integer completionTokens,
+            Integer totalTokens
+    ) {
+        if (promptTokens == null && completionTokens == null && totalTokens == null) {
+            return null;
+        }
+        return new TokenUsageDetails(
+                promptTokens == null ? 0 : promptTokens,
+                completionTokens == null ? 0 : completionTokens,
+                totalTokens == null ? 0 : totalTokens
+        );
     }
 }

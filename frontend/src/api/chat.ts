@@ -1,8 +1,20 @@
+import type { ToolExecutionDetails } from './toolExecution'
+import type { TokenUsageDetails } from './tokenUsage'
+
 export interface ChatStreamEvent {
-  type: 'message.delta' | 'message.completed' | 'error'
+  type:
+    | 'message.delta'
+    | 'message.usage'
+    | 'message.completed'
+    | 'tool.started'
+    | 'tool.completed'
+    | 'tool.failed'
+    | 'error'
   content: string
   sessionId: string
   taskId: string
+  tool: ToolExecutionDetails | null
+  usage: TokenUsageDetails | null
 }
 
 interface StreamOptions {
@@ -10,11 +22,13 @@ interface StreamOptions {
   sessionId: string
   taskId: string
   onDelta: (content: string) => void
+  onToolEvent?: (event: ChatStreamEvent) => void
+  onUsage?: (usage: TokenUsageDetails) => void
 }
 
 export async function streamAssistantMessage(
   message: string,
-  { signal, sessionId, taskId, onDelta }: StreamOptions,
+  { signal, sessionId, taskId, onDelta, onToolEvent, onUsage }: StreamOptions,
 ): Promise<void> {
   let response: Response
 
@@ -57,6 +71,8 @@ export async function streamAssistantMessage(
 
     const event = JSON.parse(data) as ChatStreamEvent
     if (event.type === 'message.delta') onDelta(event.content)
+    if (event.type === 'message.usage' && event.usage) onUsage?.(event.usage)
+    if (event.type.startsWith('tool.')) onToolEvent?.(event)
     if (event.type === 'error') throw new Error(event.content)
   }
 

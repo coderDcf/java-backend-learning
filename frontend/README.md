@@ -1,6 +1,6 @@
-# Java 后端学习助手前端
+# 英雄联盟介绍助手前端
 
-基于 React、TypeScript 和 Vite 的学习助手界面，对接仓库根目录中的 Spring Boot API。
+基于 React、TypeScript 和 Vite 的英雄联盟内容对话界面，对接仓库根目录中的 Spring Boot API。
 
 ## 本地运行
 

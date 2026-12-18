@@ -1,12 +1,19 @@
 package com.example.lesson01.agent.web;
 
 import com.example.lesson01.agent.AgentProperties;
+import com.example.lesson01.agent.AssistantReplyEvent;
 import com.example.lesson01.agent.AssistantService;
+import com.example.lesson01.agent.TokenUsageDetails;
 import com.example.lesson01.agent.history.ChatHistoryService;
 import com.example.lesson01.agent.history.ConversationSummary;
 import com.example.lesson01.agent.history.StoredChatMessage;
 import com.example.lesson01.agent.model.ModelSelectionService;
+import com.example.lesson01.agent.prompt.SystemPromptService;
+import com.example.lesson01.agent.prompt.SystemPromptSettings;
+import com.example.lesson01.agent.tool.LocalToolRegistry;
+import com.example.lesson01.agent.tool.ToolDefinitionDetails;
 import com.example.lesson01.web.ApiResponse;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -14,6 +21,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -25,7 +33,9 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 
 @RestController
 @RequestMapping("/api/assistant")
@@ -35,18 +45,24 @@ public class AssistantController {
     private final AssistantService assistantService;
     private final AgentProperties properties;
     private final ModelSelectionService modelSelectionService;
+    private final SystemPromptService systemPromptService;
     private final ChatHistoryService chatHistoryService;
+    private final LocalToolRegistry localToolRegistry;
 
     public AssistantController(
             AssistantService assistantService,
             AgentProperties properties,
             ModelSelectionService modelSelectionService,
-            ChatHistoryService chatHistoryService
+            SystemPromptService systemPromptService,
+            ChatHistoryService chatHistoryService,
+            LocalToolRegistry localToolRegistry
     ) {
         this.assistantService = assistantService;
         this.properties = properties;
         this.modelSelectionService = modelSelectionService;
+        this.systemPromptService = systemPromptService;
         this.chatHistoryService = chatHistoryService;
+        this.localToolRegistry = localToolRegistry;
     }
 
     @GetMapping("/status")
@@ -84,9 +100,27 @@ public class AssistantController {
         return ApiResponse.success(HttpStatus.OK, "模型已切换", response);
     }
 
+    @GetMapping("/system-prompt")
+    public ApiResponse<SystemPromptSettings> systemPrompt() {
+        return ApiResponse.success(HttpStatus.OK, "查询成功", systemPromptService.getSettings());
+    }
+
+    @PutMapping("/system-prompt")
+    public ApiResponse<SystemPromptSettings> updateSystemPrompt(
+            @Valid @RequestBody UpdateSystemPromptRequest request
+    ) {
+        SystemPromptSettings settings = systemPromptService.updatePrompt(request.systemPrompt());
+        return ApiResponse.success(HttpStatus.OK, "系统提示词已保存", settings);
+    }
+
     @GetMapping("/sessions")
     public ApiResponse<List<ConversationSummary>> sessions() {
         return ApiResponse.success(HttpStatus.OK, "查询成功", chatHistoryService.listConversations());
+    }
+
+    @GetMapping("/tools")
+    public ApiResponse<List<ToolDefinitionDetails>> tools() {
+        return ApiResponse.success(HttpStatus.OK, "查询成功", localToolRegistry.definitions());
     }
 
     @GetMapping("/sessions/{sessionId}/messages")
@@ -94,30 +128,54 @@ public class AssistantController {
         return ApiResponse.success(HttpStatus.OK, "查询成功", chatHistoryService.getMessages(sessionId));
     }
 
+    @DeleteMapping("/sessions/{sessionId}")
+    public ApiResponse<Void> deleteConversation(@PathVariable String sessionId) {
+        boolean deleted = chatHistoryService.deleteConversation(sessionId);
+        return ApiResponse.success(
+                HttpStatus.OK,
+                deleted ? "会话已删除" : "会话不存在或已删除"
+        );
+    }
+
     @PostMapping(
             value = "/messages",
             consumes = MediaType.APPLICATION_JSON_VALUE,
-            produces = MediaType.TEXT_EVENT_STREAM_VALUE
+            produces = MediaType.TEXT_EVENT_STREAM_VALUE + ";charset=UTF-8"
     )
     public Flux<ServerSentEvent<ChatStreamEvent>> sendMessage(
-            @Valid @RequestBody AssistantMessageRequest request
+            @Valid @RequestBody AssistantMessageRequest request,
+            HttpServletResponse response
     ) {
+        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
         chatHistoryService.startTurn(request.sessionId(), request.taskId(), request.message());
         StringBuilder assistantContent = new StringBuilder();
+        AtomicReference<TokenUsageDetails> tokenUsage = new AtomicReference<>();
 
         Flux<ServerSentEvent<ChatStreamEvent>> deltas = assistantService
-                .streamReply(chatHistoryService.getPromptMessages(request.sessionId()))
-                .doOnNext(assistantContent::append)
-                .map(content -> event(
-                        "message.delta",
-                        ChatStreamEvent.delta(content, request.sessionId(), request.taskId())
+                .streamReply(
+                        request.sessionId(),
+                        request.taskId(),
+                        chatHistoryService.getPromptMessages(request.sessionId())
+                )
+                .doOnNext(replyEvent -> {
+                    if ("message.delta".equals(replyEvent.type())) {
+                        assistantContent.append(replyEvent.content());
+                    }
+                    if ("message.usage".equals(replyEvent.type())) {
+                        tokenUsage.set(replyEvent.usage());
+                    }
+                })
+                .map(replyEvent -> event(
+                        replyEvent.type(),
+                        toStreamEvent(replyEvent, request.sessionId(), request.taskId())
                 ));
 
         Mono<ServerSentEvent<ChatStreamEvent>> completed = Mono.fromCallable(() -> {
                     chatHistoryService.saveAssistantMessage(
                             request.sessionId(),
                             request.taskId(),
-                            assistantContent.toString()
+                            assistantContent.toString(),
+                            tokenUsage.get()
                     );
                     return event(
                             "message.completed",
@@ -145,6 +203,25 @@ public class AssistantController {
                 .event(name)
                 .data(data)
                 .build();
+    }
+
+    private ChatStreamEvent toStreamEvent(
+            AssistantReplyEvent event,
+            String sessionId,
+            String taskId
+    ) {
+        if ("message.delta".equals(event.type())) {
+            return ChatStreamEvent.delta(event.content(), sessionId, taskId);
+        }
+        if ("message.usage".equals(event.type())) {
+            return ChatStreamEvent.usage(event.usage(), sessionId, taskId);
+        }
+        return ChatStreamEvent.tool(
+                event.type(),
+                event.tool(),
+                sessionId,
+                taskId
+        );
     }
 
     private String readableMessage(Throwable error) {

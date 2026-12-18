@@ -1,3 +1,6 @@
+import type { ToolExecutionDetails } from './toolExecution'
+import type { TokenUsageDetails } from './tokenUsage'
+
 export interface ConversationSummary {
   sessionId: string
   title: string
@@ -14,6 +17,8 @@ export interface StoredChatMessage {
   role: 'USER' | 'ASSISTANT'
   content: string
   createdAt: string
+  usage: TokenUsageDetails | null
+  tools: ToolExecutionDetails[]
 }
 
 interface ApiResponse<T> {
@@ -22,11 +27,11 @@ interface ApiResponse<T> {
   data: T
 }
 
-async function request<T>(url: string): Promise<T> {
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
   let response: Response
 
   try {
-    response = await fetch(url)
+    response = await fetch(url, init)
   } catch {
     throw new Error('无法连接后端服务，请确认 Spring Boot 已启动')
   }
@@ -46,4 +51,10 @@ export function getConversationMessages(sessionId: string): Promise<StoredChatMe
   return request<StoredChatMessage[]>(
     `/api/assistant/sessions/${encodeURIComponent(sessionId)}/messages`,
   )
+}
+
+export async function deleteConversation(sessionId: string): Promise<void> {
+  await request<void>(`/api/assistant/sessions/${encodeURIComponent(sessionId)}`, {
+    method: 'DELETE',
+  })
 }
