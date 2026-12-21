@@ -1,5 +1,7 @@
 import type { ToolExecutionDetails } from './toolExecution'
 import type { TokenUsageDetails } from './tokenUsage'
+import type { KnowledgeSearchResult } from './knowledge'
+import type { ReasoningTraceDetails } from './reasoning'
 
 export interface ConversationSummary {
   sessionId: string
@@ -19,6 +21,8 @@ export interface StoredChatMessage {
   createdAt: string
   usage: TokenUsageDetails | null
   tools: ToolExecutionDetails[]
+  citations: KnowledgeSearchResult[]
+  reasoning: ReasoningTraceDetails | null
 }
 
 interface ApiResponse<T> {

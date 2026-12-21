@@ -64,6 +64,7 @@ class AssistantControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_EVENT_STREAM))
                 .andExpect(content().string(containsString("message.delta")))
+                .andExpect(content().string(containsString("message.reasoning")))
                 .andExpect(content().string(containsString("message.completed")))
                 .andExpect(content().string(containsString("session-test-0001")))
                 .andExpect(content().string(containsString("task-test-0001")));
@@ -92,6 +93,11 @@ class AssistantControllerTest {
                 .andExpect(jsonPath("$.data[0].taskId").value("task-test-0001"))
                 .andExpect(jsonPath("$.data[1].role").value("ASSISTANT"))
                 .andExpect(jsonPath("$.data[1].taskId").value("task-test-0001"))
+                .andExpect(jsonPath("$.data[1].reasoning.summary").isNotEmpty())
+                .andExpect(jsonPath("$.data[1].reasoning.model").isString())
+                .andExpect(jsonPath("$.data[1].reasoning.durationMs").isNumber())
+                .andExpect(jsonPath("$.data[1].reasoning.citationCount").value(0))
+                .andExpect(jsonPath("$.data[1].reasoning.toolCount").value(0))
                 .andExpect(jsonPath("$.data[2].taskId").value("task-test-0001-next"))
                 .andExpect(jsonPath("$.data[3].taskId").value("task-test-0001-next"))
                 .andExpect(jsonPath("$.data[3].content").value("本地对话链路已经接通。你刚才的问题是：“请继续说明”。当前请求携带了 3 条会话消息。"));
@@ -181,7 +187,9 @@ class AssistantControllerTest {
                 .andExpect(jsonPath("$.data[1].tools[0].request").value("{}"))
                 .andExpect(jsonPath("$.data[1].tools[0].response").value(containsString("召唤师峡谷")))
                 .andExpect(jsonPath("$.data[1].tools[0].durationMs").isNumber())
-                .andExpect(jsonPath("$.data[1].tools[0].startedAt").isString());
+                .andExpect(jsonPath("$.data[1].tools[0].startedAt").isString())
+                .andExpect(jsonPath("$.data[1].reasoning.summary").value(containsString("调用工具")))
+                .andExpect(jsonPath("$.data[1].reasoning.toolCount").value(1));
     }
 
     @Test

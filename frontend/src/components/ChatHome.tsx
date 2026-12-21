@@ -4,6 +4,7 @@ import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import {
   BookOutlined,
+  BulbOutlined,
   CheckOutlined,
   CheckCircleOutlined,
   CloseOutlined,
@@ -28,6 +29,8 @@ import {
 import { streamAssistantMessage } from '../api/chat'
 import type { ToolExecutionDetails, ToolExecutionStatus } from '../api/toolExecution'
 import type { TokenUsageDetails } from '../api/tokenUsage'
+import type { KnowledgeSearchResult } from '../api/knowledge'
+import type { ReasoningTraceDetails } from '../api/reasoning'
 import {
   deleteConversation,
   getConversationMessages,
@@ -51,9 +54,76 @@ interface ChatMessage {
   createdAt: string
   usage?: TokenUsageDetails | null
   tools?: ToolActivity[]
+  citations?: KnowledgeSearchResult[]
+  reasoning?: ReasoningTraceDetails | null
 }
 
 type ToolActivity = ToolExecutionDetails
+
+function formatReasoningDuration(value: number): string {
+  return value < 1000 ? `${value} ms` : `${(value / 1000).toFixed(1)} s`
+}
+
+function ReasoningPanel({
+  reasoning,
+  onToggle,
+}: {
+  reasoning: ReasoningTraceDetails
+  onToggle: (element: HTMLDetailsElement, open: boolean) => void
+}) {
+  return (
+    <details
+      className="reasoning-panel"
+      onToggle={(event) => onToggle(event.currentTarget, event.currentTarget.open)}
+    >
+      <summary>
+        <span className="reasoning-panel-icon"><BulbOutlined /></span>
+        <span>回答依据</span>
+        <span>{reasoning.model}</span>
+        <RightOutlined />
+      </summary>
+      <div className="reasoning-panel-body">
+        <Paragraph>{reasoning.summary}</Paragraph>
+        <dl>
+          <div><dt>模型</dt><dd>{reasoning.model}</dd></div>
+          <div><dt>响应耗时</dt><dd>{formatReasoningDuration(reasoning.durationMs)}</dd></div>
+          <div><dt>知识片段</dt><dd>{reasoning.citationCount}</dd></div>
+          <div><dt>工具调用</dt><dd>{reasoning.toolCount}</dd></div>
+        </dl>
+      </div>
+    </details>
+  )
+}
+
+function CitationList({
+  citations,
+  onToggle,
+}: {
+  citations: KnowledgeSearchResult[]
+  onToggle: (element: HTMLDetailsElement, open: boolean) => void
+}) {
+  return (
+    <div className="message-citations" aria-label="知识库引用">
+      <Text strong>参考资料</Text>
+      {citations.map((citation, index) => (
+        <details
+          className="message-citation"
+          key={citation.chunkId}
+          onToggle={(event) => onToggle(event.currentTarget, event.currentTarget.open)}
+        >
+          <summary>
+            <span className="message-citation-index">{index + 1}</span>
+            <span className="message-citation-name">{citation.fileName}</span>
+            {citation.pageNumber !== null && <span>第 {citation.pageNumber} 页</span>}
+            <span>{(citation.score * 100).toFixed(0)}%</span>
+            <RightOutlined />
+          </summary>
+          <Paragraph>{citation.excerpt}</Paragraph>
+        </details>
+      ))}
+    </div>
+  )
+}
 
 const STARTERS = [
   {
@@ -343,6 +413,19 @@ export function ChatHome() {
             message.id === assistantId ? { ...message, usage } : message
           )))
         },
+        onCitation: (citation) => {
+          setMessages((current) => current.map((message) => {
+            if (message.id !== assistantId) return message
+            const citations = message.citations ?? []
+            if (citations.some((item) => item.chunkId === citation.chunkId)) return message
+            return { ...message, citations: [...citations, citation] }
+          }))
+        },
+        onReasoning: (reasoning) => {
+          setMessages((current) => current.map((message) => (
+            message.id === assistantId ? { ...message, reasoning } : message
+          )))
+        },
       })
     } catch (requestError) {
       if (!(requestError instanceof DOMException && requestError.name === 'AbortError')) {
@@ -371,6 +454,8 @@ export function ChatHome() {
         createdAt: message.createdAt,
         usage: message.usage,
         tools: message.tools,
+        citations: message.citations,
+        reasoning: message.reasoning,
       })))
       setConversationTitle(session.title)
       setSessionId(session.sessionId)
@@ -622,7 +707,9 @@ export function ChatHome() {
               </section>
             ) : (
               <section className="conversation" aria-label="对话内容" aria-live="polite">
-                {messages.filter((message) => message.content || message.tools?.length).map((message) => (
+                {messages.filter((message) => (
+                  message.content || message.tools?.length || message.citations?.length || message.reasoning
+                )).map((message) => (
                   <div className={`message-row message-${message.role}`} key={message.id}>
                     {message.role === 'assistant' && (
                       <span className="message-avatar" aria-hidden="true"><RobotOutlined /></span>
@@ -655,6 +742,18 @@ export function ChatHome() {
                           </div>
                         ) : (
                           <Text>{message.content}</Text>
+                        )}
+                        {message.role === 'assistant' && message.reasoning && (
+                          <ReasoningPanel
+                            reasoning={message.reasoning}
+                            onToggle={keepToolPanelVisible}
+                          />
+                        )}
+                        {message.role === 'assistant' && message.citations && message.citations.length > 0 && (
+                          <CitationList
+                            citations={message.citations}
+                            onToggle={keepToolPanelVisible}
+                          />
                         )}
                       </div>
                       <div className="message-meta">

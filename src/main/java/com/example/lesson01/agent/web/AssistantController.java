@@ -3,6 +3,7 @@ package com.example.lesson01.agent.web;
 import com.example.lesson01.agent.AgentProperties;
 import com.example.lesson01.agent.AssistantReplyEvent;
 import com.example.lesson01.agent.AssistantService;
+import com.example.lesson01.agent.ReasoningTraceDetails;
 import com.example.lesson01.agent.TokenUsageDetails;
 import com.example.lesson01.agent.history.ChatHistoryService;
 import com.example.lesson01.agent.history.ConversationSummary;
@@ -12,6 +13,9 @@ import com.example.lesson01.agent.prompt.SystemPromptService;
 import com.example.lesson01.agent.prompt.SystemPromptSettings;
 import com.example.lesson01.agent.tool.LocalToolRegistry;
 import com.example.lesson01.agent.tool.ToolDefinitionDetails;
+import com.example.lesson01.agent.tool.ToolExecutionDetails;
+import com.example.lesson01.knowledge.KnowledgeSearchResult;
+import com.example.lesson01.knowledge.KnowledgeService;
 import com.example.lesson01.web.ApiResponse;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
@@ -30,11 +34,13 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Flux;
-import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
 
 @RestController
@@ -48,6 +54,7 @@ public class AssistantController {
     private final SystemPromptService systemPromptService;
     private final ChatHistoryService chatHistoryService;
     private final LocalToolRegistry localToolRegistry;
+    private final KnowledgeService knowledgeService;
 
     public AssistantController(
             AssistantService assistantService,
@@ -55,7 +62,8 @@ public class AssistantController {
             ModelSelectionService modelSelectionService,
             SystemPromptService systemPromptService,
             ChatHistoryService chatHistoryService,
-            LocalToolRegistry localToolRegistry
+            LocalToolRegistry localToolRegistry,
+            KnowledgeService knowledgeService
     ) {
         this.assistantService = assistantService;
         this.properties = properties;
@@ -63,6 +71,7 @@ public class AssistantController {
         this.systemPromptService = systemPromptService;
         this.chatHistoryService = chatHistoryService;
         this.localToolRegistry = localToolRegistry;
+        this.knowledgeService = knowledgeService;
     }
 
     @GetMapping("/status")
@@ -146,10 +155,14 @@ public class AssistantController {
             @Valid @RequestBody AssistantMessageRequest request,
             HttpServletResponse response
     ) {
+        long startedAtNanos = System.nanoTime();
+        String modelName = modelSelectionService.currentModel();
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
         chatHistoryService.startTurn(request.sessionId(), request.taskId(), request.message());
         StringBuilder assistantContent = new StringBuilder();
         AtomicReference<TokenUsageDetails> tokenUsage = new AtomicReference<>();
+        List<KnowledgeSearchResult> citations = new CopyOnWriteArrayList<>();
+        Map<String, ToolExecutionDetails> toolExecutions = new ConcurrentHashMap<>();
 
         Flux<ServerSentEvent<ChatStreamEvent>> deltas = assistantService
                 .streamReply(
@@ -164,22 +177,46 @@ public class AssistantController {
                     if ("message.usage".equals(replyEvent.type())) {
                         tokenUsage.set(replyEvent.usage());
                     }
+                    if ("citation".equals(replyEvent.type()) && replyEvent.citation() != null) {
+                        citations.add(replyEvent.citation());
+                    }
+                    if (replyEvent.tool() != null) {
+                        toolExecutions.put(replyEvent.tool().id(), replyEvent.tool());
+                    }
                 })
                 .map(replyEvent -> event(
                         replyEvent.type(),
                         toStreamEvent(replyEvent, request.sessionId(), request.taskId())
                 ));
 
-        Mono<ServerSentEvent<ChatStreamEvent>> completed = Mono.fromCallable(() -> {
-                    chatHistoryService.saveAssistantMessage(
+        Flux<ServerSentEvent<ChatStreamEvent>> completed = Flux.defer(() -> {
+                    ReasoningTraceDetails reasoning = reasoningTrace(
+                            modelName,
+                            startedAtNanos,
+                            citations.size(),
+                            toolExecutions.size()
+                    );
+                    long messageId = chatHistoryService.saveAssistantMessage(
                             request.sessionId(),
                             request.taskId(),
                             assistantContent.toString(),
-                            tokenUsage.get()
+                            tokenUsage.get(),
+                            reasoning
                     );
-                    return event(
-                            "message.completed",
-                            ChatStreamEvent.completed(request.sessionId(), request.taskId())
+                    knowledgeService.saveCitations(messageId, citations);
+                    return Flux.just(
+                            event(
+                                    "message.reasoning",
+                                    ChatStreamEvent.reasoning(
+                                            reasoning,
+                                            request.sessionId(),
+                                            request.taskId()
+                                    )
+                            ),
+                            event(
+                                    "message.completed",
+                                    ChatStreamEvent.completed(request.sessionId(), request.taskId())
+                            )
                     );
                 })
                 .subscribeOn(Schedulers.boundedElastic());
@@ -216,6 +253,9 @@ public class AssistantController {
         if ("message.usage".equals(event.type())) {
             return ChatStreamEvent.usage(event.usage(), sessionId, taskId);
         }
+        if ("citation".equals(event.type())) {
+            return ChatStreamEvent.citation(event.citation(), sessionId, taskId);
+        }
         return ChatStreamEvent.tool(
                 event.type(),
                 event.tool(),
@@ -240,5 +280,28 @@ public class AssistantController {
             return "模型请求过于频繁或额度不足，请稍后重试";
         }
         return "模型服务暂时不可用，请稍后重试";
+    }
+
+    private ReasoningTraceDetails reasoningTrace(
+            String modelName,
+            long startedAtNanos,
+            int citationCount,
+            int toolCount
+    ) {
+        String summary;
+        if (citationCount > 0 && toolCount > 0) {
+            summary = "先检索知识库并调用工具核对信息，再结合当前会话组织回答。";
+        }
+        else if (citationCount > 0) {
+            summary = "先检索知识库相关片段，再结合当前会话组织回答。";
+        }
+        else if (toolCount > 0) {
+            summary = "先调用工具获取结构化信息，再结合当前会话组织回答。";
+        }
+        else {
+            summary = "基于当前问题和会话上下文直接组织回答。";
+        }
+        long durationMs = Math.max(0, (System.nanoTime() - startedAtNanos) / 1_000_000);
+        return new ReasoningTraceDetails(summary, modelName, durationMs, citationCount, toolCount);
     }
 }

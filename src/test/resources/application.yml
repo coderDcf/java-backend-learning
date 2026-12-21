@@ -20,3 +20,20 @@ app:
     provider: stub
     model: qwen3.7-plus
     api-key:
+  knowledge:
+    enabled: false
+    storage-path: ./target/test-knowledge
+    chunk-size: 600
+    min-chunk-size-chars: 200
+    max-num-chunks: 100
+    top-k: 8
+    similarity-threshold: 0.5
+    embedding:
+      api-key:
+      base-url:
+      model: qwen3.7-text-embedding
+      dimensions: 1024
+    qdrant:
+      host: localhost
+      grpc-port: 6334
+      collection: lol_knowledge_test

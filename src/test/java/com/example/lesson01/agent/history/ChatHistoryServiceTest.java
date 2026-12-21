@@ -1,6 +1,7 @@
 package com.example.lesson01.agent.history;
 
 import com.example.lesson01.agent.TokenUsageDetails;
+import com.example.lesson01.agent.ReasoningTraceDetails;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -54,12 +55,26 @@ class ChatHistoryServiceTest {
         String sessionId = "session-usage-" + uniqueId;
         String taskId = "task-usage-" + uniqueId;
         TokenUsageDetails usage = new TokenUsageDetails(128, 32, 160);
+        ReasoningTraceDetails reasoning = new ReasoningTraceDetails(
+                "基于当前问题和会话上下文直接组织回答。",
+                "qwen3.7-plus",
+                850,
+                0,
+                0
+        );
 
         chatHistoryService.startTurn(sessionId, taskId, "解释一下依赖注入");
-        chatHistoryService.saveAssistantMessage(sessionId, taskId, "依赖注入是一种设计模式。", usage);
+        chatHistoryService.saveAssistantMessage(
+                sessionId,
+                taskId,
+                "依赖注入是一种设计模式。",
+                usage,
+                reasoning
+        );
 
         StoredChatMessage assistantMessage = chatHistoryService.getMessages(sessionId).getLast();
         assertThat(assistantMessage.role()).isEqualTo("ASSISTANT");
         assertThat(assistantMessage.usage()).isEqualTo(usage);
+        assertThat(assistantMessage.reasoning()).isEqualTo(reasoning);
     }
 }

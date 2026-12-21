@@ -1,7 +1,9 @@
 package com.example.lesson01.agent.web;
 
 import com.example.lesson01.agent.TokenUsageDetails;
+import com.example.lesson01.agent.ReasoningTraceDetails;
 import com.example.lesson01.agent.tool.ToolExecutionDetails;
+import com.example.lesson01.knowledge.KnowledgeSearchResult;
 
 public record ChatStreamEvent(
         String type,
@@ -9,10 +11,12 @@ public record ChatStreamEvent(
         String sessionId,
         String taskId,
         ToolExecutionDetails tool,
-        TokenUsageDetails usage
+        TokenUsageDetails usage,
+        KnowledgeSearchResult citation,
+        ReasoningTraceDetails reasoning
 ) {
     public static ChatStreamEvent delta(String content, String sessionId, String taskId) {
-        return new ChatStreamEvent("message.delta", content, sessionId, taskId, null, null);
+        return new ChatStreamEvent("message.delta", content, sessionId, taskId, null, null, null, null);
     }
 
     public static ChatStreamEvent usage(
@@ -20,15 +24,15 @@ public record ChatStreamEvent(
             String sessionId,
             String taskId
     ) {
-        return new ChatStreamEvent("message.usage", "", sessionId, taskId, null, usage);
+        return new ChatStreamEvent("message.usage", "", sessionId, taskId, null, usage, null, null);
     }
 
     public static ChatStreamEvent completed(String sessionId, String taskId) {
-        return new ChatStreamEvent("message.completed", "", sessionId, taskId, null, null);
+        return new ChatStreamEvent("message.completed", "", sessionId, taskId, null, null, null, null);
     }
 
     public static ChatStreamEvent error(String message, String sessionId, String taskId) {
-        return new ChatStreamEvent("error", message, sessionId, taskId, null, null);
+        return new ChatStreamEvent("error", message, sessionId, taskId, null, null, null, null);
     }
 
     public static ChatStreamEvent tool(
@@ -37,6 +41,22 @@ public record ChatStreamEvent(
             String sessionId,
             String taskId
     ) {
-        return new ChatStreamEvent(type, "", sessionId, taskId, tool, null);
+        return new ChatStreamEvent(type, "", sessionId, taskId, tool, null, null, null);
+    }
+
+    public static ChatStreamEvent citation(
+            KnowledgeSearchResult citation,
+            String sessionId,
+            String taskId
+    ) {
+        return new ChatStreamEvent("citation", "", sessionId, taskId, null, null, citation, null);
+    }
+
+    public static ChatStreamEvent reasoning(
+            ReasoningTraceDetails reasoning,
+            String sessionId,
+            String taskId
+    ) {
+        return new ChatStreamEvent("message.reasoning", "", sessionId, taskId, null, null, null, reasoning);
     }
 }

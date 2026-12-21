@@ -1,12 +1,17 @@
 package com.example.lesson01.agent.history;
 
 import com.example.lesson01.agent.TokenUsageDetails;
+import com.example.lesson01.agent.ReasoningTraceDetails;
 import com.example.lesson01.agent.tool.ToolExecutionDetails;
+import com.example.lesson01.knowledge.KnowledgeSearchResult;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.Timestamp;
+import java.sql.Types;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -68,33 +73,62 @@ public class ChatHistoryService {
     }
 
     @Transactional
-    public void saveAssistantMessage(
+    public long saveAssistantMessage(
             String sessionId,
             String taskId,
             String content,
             TokenUsageDetails usage
+    ) {
+        return saveAssistantMessage(sessionId, taskId, content, usage, null);
+    }
+
+    @Transactional
+    public long saveAssistantMessage(
+            String sessionId,
+            String taskId,
+            String content,
+            TokenUsageDetails usage,
+            ReasoningTraceDetails reasoning
     ) {
         Long conversationId = findConversationId(sessionId);
         if (conversationId == null) {
             throw new IllegalStateException("会话不存在: " + sessionId);
         }
 
-        jdbcTemplate.update(
-                """
-                INSERT INTO chat_message (
-                    conversation_id, task_id, role, content,
-                    prompt_tokens, completion_tokens, total_tokens
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                conversationId,
-                taskId,
-                "ASSISTANT",
-                content,
-                usage == null ? null : usage.promptTokens(),
-                usage == null ? null : usage.completionTokens(),
-                usage == null ? null : usage.totalTokens()
-        );
+        KeyHolder keyHolder = new GeneratedKeyHolder();
+        Long finalConversationId = conversationId;
+        jdbcTemplate.update(connection -> {
+            var statement = connection.prepareStatement(
+                    """
+                    INSERT INTO chat_message (
+                        conversation_id, task_id, role, content,
+                        prompt_tokens, completion_tokens, total_tokens,
+                        reasoning_summary, reasoning_model, reasoning_duration_ms,
+                        reasoning_citation_count, reasoning_tool_count
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    new String[]{"id"}
+            );
+            statement.setLong(1, finalConversationId);
+            statement.setString(2, taskId);
+            statement.setString(3, "ASSISTANT");
+            statement.setString(4, content);
+            setNullableInteger(statement, 5, usage == null ? null : usage.promptTokens());
+            setNullableInteger(statement, 6, usage == null ? null : usage.completionTokens());
+            setNullableInteger(statement, 7, usage == null ? null : usage.totalTokens());
+            statement.setString(8, reasoning == null ? null : reasoning.summary());
+            statement.setString(9, reasoning == null ? null : reasoning.model());
+            setNullableLong(statement, 10, reasoning == null ? null : reasoning.durationMs());
+            setNullableInteger(statement, 11, reasoning == null ? null : reasoning.citationCount());
+            setNullableInteger(statement, 12, reasoning == null ? null : reasoning.toolCount());
+            return statement;
+        }, keyHolder);
         touchConversation(conversationId);
+        Number key = keyHolder.getKey();
+        if (key == null) {
+            throw new IllegalStateException("助手消息保存后未返回 ID");
+        }
+        return key.longValue();
     }
 
     public List<ConversationSummary> listConversations() {
@@ -124,11 +158,18 @@ public class ChatHistoryService {
     public List<StoredChatMessage> getMessages(String sessionId) {
         Map<String, List<StoredToolExecution>> toolsByTaskId = getToolExecutions(sessionId).stream()
                 .collect(Collectors.groupingBy(StoredToolExecution::taskId));
+        Map<Long, List<KnowledgeSearchResult>> citationsByMessageId = getCitations(sessionId).stream()
+                .collect(Collectors.groupingBy(
+                        StoredCitation::messageId,
+                        Collectors.mapping(StoredCitation::citation, Collectors.toList())
+                ));
 
         return jdbcTemplate.query(
                 """
                 SELECT m.id, c.session_id, m.task_id, m.role, m.content, m.created_at,
-                       m.prompt_tokens, m.completion_tokens, m.total_tokens
+                       m.prompt_tokens, m.completion_tokens, m.total_tokens,
+                       m.reasoning_summary, m.reasoning_model, m.reasoning_duration_ms,
+                       m.reasoning_citation_count, m.reasoning_tool_count
                 FROM chat_message m
                 JOIN conversation c ON c.id = m.conversation_id
                 WHERE c.session_id = ?
@@ -151,7 +192,19 @@ public class ChatHistoryService {
                                         resultSet.getString("task_id"),
                                         List.of()
                                 ).stream().map(StoredToolExecution::details).toList()
-                                : List.of()
+                                : List.of(),
+                        "ASSISTANT".equals(resultSet.getString("role"))
+                                ? citationsByMessageId.getOrDefault(resultSet.getLong("id"), List.of())
+                                : List.of(),
+                        "ASSISTANT".equals(resultSet.getString("role"))
+                                ? toReasoning(
+                                        resultSet.getString("reasoning_summary"),
+                                        resultSet.getString("reasoning_model"),
+                                        resultSet.getObject("reasoning_duration_ms", Long.class),
+                                        resultSet.getObject("reasoning_citation_count", Integer.class),
+                                        resultSet.getObject("reasoning_tool_count", Integer.class)
+                                )
+                                : null
                 ),
                 sessionId
         );
@@ -166,6 +219,10 @@ public class ChatHistoryService {
 
         jdbcTemplate.update(
                 "DELETE FROM tool_execution WHERE conversation_id = ?",
+                conversationId
+        );
+        jdbcTemplate.update(
+                "DELETE FROM message_citation WHERE message_id IN (SELECT id FROM chat_message WHERE conversation_id = ?)",
                 conversationId
         );
         jdbcTemplate.update(
@@ -202,6 +259,35 @@ public class ChatHistoryService {
                                 toLocalDateTime(resultSet.getTimestamp("created_at"))
                         ),
                         resultSet.getString("task_id")
+                ),
+                sessionId
+        );
+    }
+
+    private List<StoredCitation> getCitations(String sessionId) {
+        return jdbcTemplate.query(
+                """
+                SELECT mc.message_id, mc.chunk_id, mc.document_id, mc.score, mc.excerpt,
+                       kd.file_name, kc.page_number, kc.section_title
+                FROM message_citation mc
+                JOIN chat_message m ON m.id = mc.message_id
+                JOIN conversation c ON c.id = m.conversation_id
+                JOIN knowledge_document kd ON kd.id = mc.document_id
+                JOIN knowledge_chunk kc ON kc.id = mc.chunk_id
+                WHERE c.session_id = ?
+                ORDER BY mc.message_id, mc.citation_order
+                """,
+                (resultSet, rowNumber) -> new StoredCitation(
+                        resultSet.getLong("message_id"),
+                        new KnowledgeSearchResult(
+                                resultSet.getLong("chunk_id"),
+                                resultSet.getLong("document_id"),
+                                resultSet.getString("file_name"),
+                                resultSet.getObject("page_number", Integer.class),
+                                resultSet.getString("section_title"),
+                                resultSet.getString("excerpt"),
+                                resultSet.getDouble("score")
+                        )
                 ),
                 sessionId
         );
@@ -293,5 +379,47 @@ public class ChatHistoryService {
                 completionTokens == null ? 0 : completionTokens,
                 totalTokens == null ? 0 : totalTokens
         );
+    }
+
+    private void setNullableInteger(java.sql.PreparedStatement statement, int index, Integer value)
+            throws java.sql.SQLException {
+        if (value == null) {
+            statement.setNull(index, Types.INTEGER);
+        }
+        else {
+            statement.setInt(index, value);
+        }
+    }
+
+    private void setNullableLong(java.sql.PreparedStatement statement, int index, Long value)
+            throws java.sql.SQLException {
+        if (value == null) {
+            statement.setNull(index, Types.BIGINT);
+        }
+        else {
+            statement.setLong(index, value);
+        }
+    }
+
+    private ReasoningTraceDetails toReasoning(
+            String summary,
+            String model,
+            Long durationMs,
+            Integer citationCount,
+            Integer toolCount
+    ) {
+        if (summary == null || summary.isBlank()) {
+            return null;
+        }
+        return new ReasoningTraceDetails(
+                summary,
+                model == null ? "未知模型" : model,
+                durationMs == null ? 0 : durationMs,
+                citationCount == null ? 0 : citationCount,
+                toolCount == null ? 0 : toolCount
+        );
+    }
+
+    private record StoredCitation(long messageId, KnowledgeSearchResult citation) {
     }
 }

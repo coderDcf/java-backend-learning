@@ -10,6 +10,7 @@
 - React 19 + TypeScript + Vite
 - MySQL 8.4
 - H2（本地开发和测试）
+- Qdrant 1.20（知识库向量检索）
 
 数据库迁移包含 Agent、会话、消息、知识库、Skill、MCP Server 和工具执行记录的基础表。
 
@@ -20,7 +21,9 @@
 - `get_lol_match_phase_guide`：查询前期、中期或后期的主要目标和常见错误。
 - `explain_lol_term`：解释补刀、Gank、视野、控线等常见术语。
 
-工具请求、结果、状态、来源、开始时间和耗时会写入 `tool_execution`，并随历史消息接口返回。千问每轮回复的输入、输出和总 Token 用量会写入对应的助手消息，并在实时对话和历史会话中展示。
+工具请求、结果、状态、来源、开始时间和耗时会写入 `tool_execution`，并随历史消息接口返回。千问每轮回复的输入、输出和总 Token 用量会写入对应的助手消息，并在实时对话和历史会话中展示。每轮回答还会保存不含原始 Chain-of-Thought 的回答依据摘要、模型、耗时、知识片段数和工具调用数。
+
+知识库支持 PDF、Markdown、TXT 和 DOCX 文档。文档上传后会异步解析、分块、调用千问 Embedding 并写入 Qdrant；聊天命中知识库时会展示引用片段，引用随历史消息持久化。DOCX 预览显示 Tika 提取的正文，右上角可打开原文件。
 
 ## 项目结构
 
@@ -28,6 +31,7 @@
 src/main/java/com/example/lesson01/
 ├── LearningAssistantApplication.java  Spring Boot 启动入口
 ├── agent/                             助手、模型选择和 HTTP 接口
+├── knowledge/                         文档入库、向量索引和语义检索
 └── web/                               通用 API 响应与异常处理
 
 src/test/java/com/example/lesson01/
@@ -75,6 +79,29 @@ mvn spring-boot:run
 
 API Key 只放在环境变量或 IDE Run Configuration 中，不要写入配置文件或提交到 Git。
 
+## 知识库 RAG
+
+启动本地容器运行环境和 Qdrant：
+
+```bash
+colima start
+docker start java-learning-qdrant
+```
+
+`.env` 需要包含：
+
+```properties
+EMBEDDING_API_KEY=百炼业务空间Key
+EMBEDDING_BASE_URL=https://你的WorkspaceId.cn-beijing.maas.aliyuncs.com/compatible-mode
+EMBEDDING_MODEL=qwen3.7-text-embedding
+QDRANT_HOST=localhost
+QDRANT_GRPC_PORT=6334
+QDRANT_REST_PORT=6333
+QDRANT_COLLECTION=lol_knowledge
+```
+
+Qdrant 控制台：<http://localhost:6333/dashboard>。
+
 ## MySQL
 
 本地配置会从仓库根目录的 `.env` 自动加载。该文件已被 Git 忽略，仅用于保存本机数据库连接信息。
@@ -108,6 +135,15 @@ Flyway 会自动执行 `src/main/resources/db/migration` 中的迁移。未启�
 - `GET /api/assistant/sessions`：读取历史会话列表。
 - `GET /api/assistant/sessions/{sessionId}/messages`：读取指定会话的消息。
 - `DELETE /api/assistant/sessions/{sessionId}`：物理删除会话、消息和关联工具执行记录。
+- `GET /api/knowledge-bases`：读取知识库列表。
+- `POST /api/knowledge-bases`：创建知识库。
+- `GET /api/knowledge-bases/{id}/documents`：读取知识文档及处理状态。
+- `POST /api/knowledge-bases/{id}/documents`：上传文档并异步建立索引。
+- `GET /api/knowledge-bases/{id}/documents/{documentId}/content`：以内联方式预览原始文档。
+- `GET /api/knowledge-bases/{id}/documents/{documentId}/preview-text`：读取 DOCX 提取后的正文预览。
+- `POST /api/knowledge-bases/{id}/search`：测试语义检索。
+- `POST /api/knowledge-bases/{id}/documents/{documentId}/reindex`：重新索引文档。
+- `DELETE /api/knowledge-bases/{id}/documents/{documentId}`：删除文档和向量。
 
 每次会话使用一个 `sessionId`，每轮用户问题与助手回答共享一个 `taskId`。新 ID 使用 22 位 Base64URL 编码的 128-bit 随机值，并由数据库唯一索引最终防重。对话首页会展示历史会话，选择后可加载原消息并携带完整上下文继续对话。
 
@@ -115,9 +151,11 @@ Flyway 会自动执行 `src/main/resources/db/migration` 中的迁移。未启�
 
 - `message.delta`：回答增量。
 - `message.usage`：本轮累计 Token 用量。
+- `message.reasoning`：安全的回答依据摘要与执行指标，不包含模型隐藏推理。
 - `tool.started`：工具开始执行。
 - `tool.completed`：工具执行成功。
 - `tool.failed`：工具执行失败。
+- `citation`：知识库命中片段与来源。
 - `message.completed`：回答结束。
 - `error`：模型配置或调用失败。
 
