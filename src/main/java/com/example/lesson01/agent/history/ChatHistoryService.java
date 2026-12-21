@@ -2,8 +2,11 @@ package com.example.lesson01.agent.history;
 
 import com.example.lesson01.agent.TokenUsageDetails;
 import com.example.lesson01.agent.ReasoningTraceDetails;
+import com.example.lesson01.agent.ThinkingStepDetails;
 import com.example.lesson01.agent.tool.ToolExecutionDetails;
 import com.example.lesson01.knowledge.KnowledgeSearchResult;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
@@ -24,9 +27,11 @@ public class ChatHistoryService {
     private static final int PROMPT_MESSAGE_LIMIT = 10;
 
     private final JdbcTemplate jdbcTemplate;
+    private final ObjectMapper objectMapper;
 
-    public ChatHistoryService(JdbcTemplate jdbcTemplate) {
+    public ChatHistoryService(JdbcTemplate jdbcTemplate, ObjectMapper objectMapper) {
         this.jdbcTemplate = jdbcTemplate;
+        this.objectMapper = objectMapper;
     }
 
     @Transactional
@@ -103,9 +108,10 @@ public class ChatHistoryService {
                     INSERT INTO chat_message (
                         conversation_id, task_id, role, content,
                         prompt_tokens, completion_tokens, total_tokens,
-                        reasoning_summary, reasoning_model, reasoning_duration_ms,
+                        reasoning_summary, reasoning_content, reasoning_steps_json,
+                        reasoning_model, reasoning_duration_ms,
                         reasoning_citation_count, reasoning_tool_count
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     new String[]{"id"}
             );
@@ -117,10 +123,12 @@ public class ChatHistoryService {
             setNullableInteger(statement, 6, usage == null ? null : usage.completionTokens());
             setNullableInteger(statement, 7, usage == null ? null : usage.totalTokens());
             statement.setString(8, reasoning == null ? null : reasoning.summary());
-            statement.setString(9, reasoning == null ? null : reasoning.model());
-            setNullableLong(statement, 10, reasoning == null ? null : reasoning.durationMs());
-            setNullableInteger(statement, 11, reasoning == null ? null : reasoning.citationCount());
-            setNullableInteger(statement, 12, reasoning == null ? null : reasoning.toolCount());
+            statement.setString(9, reasoning == null ? null : reasoning.content());
+            statement.setString(10, reasoning == null ? null : writeThinkingSteps(reasoning.steps()));
+            statement.setString(11, reasoning == null ? null : reasoning.model());
+            setNullableLong(statement, 12, reasoning == null ? null : reasoning.durationMs());
+            setNullableInteger(statement, 13, reasoning == null ? null : reasoning.citationCount());
+            setNullableInteger(statement, 14, reasoning == null ? null : reasoning.toolCount());
             return statement;
         }, keyHolder);
         touchConversation(conversationId);
@@ -168,7 +176,8 @@ public class ChatHistoryService {
                 """
                 SELECT m.id, c.session_id, m.task_id, m.role, m.content, m.created_at,
                        m.prompt_tokens, m.completion_tokens, m.total_tokens,
-                       m.reasoning_summary, m.reasoning_model, m.reasoning_duration_ms,
+                       m.reasoning_summary, m.reasoning_content, m.reasoning_steps_json,
+                       m.reasoning_model, m.reasoning_duration_ms,
                        m.reasoning_citation_count, m.reasoning_tool_count
                 FROM chat_message m
                 JOIN conversation c ON c.id = m.conversation_id
@@ -199,6 +208,8 @@ public class ChatHistoryService {
                         "ASSISTANT".equals(resultSet.getString("role"))
                                 ? toReasoning(
                                         resultSet.getString("reasoning_summary"),
+                                        resultSet.getString("reasoning_content"),
+                                        resultSet.getString("reasoning_steps_json"),
                                         resultSet.getString("reasoning_model"),
                                         resultSet.getObject("reasoning_duration_ms", Long.class),
                                         resultSet.getObject("reasoning_citation_count", Integer.class),
@@ -403,6 +414,8 @@ public class ChatHistoryService {
 
     private ReasoningTraceDetails toReasoning(
             String summary,
+            String content,
+            String thinkingStepsJson,
             String model,
             Long durationMs,
             Integer citationCount,
@@ -413,11 +426,35 @@ public class ChatHistoryService {
         }
         return new ReasoningTraceDetails(
                 summary,
+                content,
                 model == null ? "未知模型" : model,
                 durationMs == null ? 0 : durationMs,
                 citationCount == null ? 0 : citationCount,
-                toolCount == null ? 0 : toolCount
+                toolCount == null ? 0 : toolCount,
+                readThinkingSteps(thinkingStepsJson)
         );
+    }
+
+    private String writeThinkingSteps(List<ThinkingStepDetails> steps) {
+        try {
+            return objectMapper.writeValueAsString(steps == null ? List.of() : steps);
+        }
+        catch (Exception error) {
+            throw new IllegalStateException("无法保存思考过程", error);
+        }
+    }
+
+    private List<ThinkingStepDetails> readThinkingSteps(String value) {
+        if (value == null || value.isBlank()) {
+            return List.of();
+        }
+        try {
+            return objectMapper.readValue(value, new TypeReference<>() {
+            });
+        }
+        catch (Exception error) {
+            throw new IllegalStateException("无法读取思考过程", error);
+        }
     }
 
     private record StoredCitation(long messageId, KnowledgeSearchResult citation) {

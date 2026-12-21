@@ -6,6 +6,9 @@ import com.example.lesson01.agent.prompt.SystemPromptService;
 import com.example.lesson01.agent.tool.LocalToolRegistry;
 import com.example.lesson01.agent.tool.ToolCallEvent;
 import com.example.lesson01.agent.tool.ToolRunContext;
+import com.example.lesson01.evaluation.EvaluationTraceContext;
+import com.example.lesson01.evaluation.EvaluationTraceService;
+import com.example.lesson01.knowledge.KnowledgeProperties;
 import com.example.lesson01.knowledge.KnowledgeSearchResult;
 import com.example.lesson01.knowledge.KnowledgeService;
 import org.slf4j.Logger;
@@ -25,7 +28,9 @@ import reactor.core.publisher.Sinks;
 import java.util.List;
 import java.util.ArrayList;
 import java.util.Map;
+import java.util.LinkedHashMap;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicInteger;
 
 @Service
 @ConditionalOnProperty(name = "app.ai.provider", havingValue = "qwen")
@@ -38,6 +43,8 @@ public class QwenAssistantService implements AssistantService {
     private final SystemPromptService systemPromptService;
     private final LocalToolRegistry localToolRegistry;
     private final KnowledgeService knowledgeService;
+    private final KnowledgeProperties knowledgeProperties;
+    private final EvaluationTraceService evaluationTraceService;
 
     public QwenAssistantService(
             ChatClient.Builder chatClientBuilder,
@@ -45,7 +52,9 @@ public class QwenAssistantService implements AssistantService {
             ModelSelectionService modelSelectionService,
             SystemPromptService systemPromptService,
             LocalToolRegistry localToolRegistry,
-            KnowledgeService knowledgeService
+            KnowledgeService knowledgeService,
+            KnowledgeProperties knowledgeProperties,
+            EvaluationTraceService evaluationTraceService
     ) {
         this.chatClient = chatClientBuilder.build();
         this.properties = properties;
@@ -53,20 +62,77 @@ public class QwenAssistantService implements AssistantService {
         this.systemPromptService = systemPromptService;
         this.localToolRegistry = localToolRegistry;
         this.knowledgeService = knowledgeService;
+        this.knowledgeProperties = knowledgeProperties;
+        this.evaluationTraceService = evaluationTraceService;
     }
 
     @Override
     public Flux<AssistantReplyEvent> streamReply(
             String sessionId,
             String taskId,
-            List<ChatPromptMessage> messages
+            List<ChatPromptMessage> messages,
+            EvaluationTraceContext trace
     ) {
         if (!properties.isQwenConfigured()) {
             return Flux.error(new IllegalStateException("尚未配置 DASHSCOPE_API_KEY"));
         }
 
-        List<KnowledgeSearchResult> citations = retrieveKnowledge(messages);
+        String query = latestUserMessage(messages);
+        if (query.isBlank()) {
+            return streamModelReply(sessionId, taskId, messages, List.of(), trace);
+        }
+
+        KnowledgeTraceDetails started = KnowledgeTraceDetails.started("knowledge-1", query);
+        evaluationTraceService.record(trace, "KNOWLEDGE_QUERY", "knowledge", "发起知识库检索", Map.of(
+                "query", query,
+                "topK", knowledgeProperties.topK(),
+                "similarityThreshold", knowledgeProperties.similarityThreshold(),
+                "maxResultsForPrompt", 4
+        ));
+        return Flux.concat(
+                Flux.just(AssistantReplyEvent.knowledge("knowledge.started", started)),
+                Flux.defer(() -> {
+                    KnowledgeRetrieval retrieval = retrieveKnowledge(query, trace, started);
+                    Flux<AssistantReplyEvent> resultEvents = Flux.concat(
+                            Flux.fromIterable(retrieval.citations()).map(AssistantReplyEvent::citation),
+                            Flux.just(AssistantReplyEvent.knowledge(
+                                    retrieval.completed().status().equals("FAILED")
+                                            ? "knowledge.failed"
+                                            : "knowledge.completed",
+                                    retrieval.completed()
+                            ))
+                    );
+                    return Flux.concat(
+                            resultEvents,
+                            streamModelReply(
+                                    sessionId,
+                                    taskId,
+                                    messages,
+                                    retrieval.citations(),
+                                    trace
+                            )
+                    );
+                })
+        );
+    }
+
+    private Flux<AssistantReplyEvent> streamModelReply(
+            String sessionId,
+            String taskId,
+            List<ChatPromptMessage> messages,
+            List<KnowledgeSearchResult> citations,
+            EvaluationTraceContext trace
+    ) {
         List<Message> promptMessages = buildPromptMessages(messages, citations);
+        String systemPrompt = systemPromptService.currentPrompt();
+        String model = modelSelectionService.currentModel();
+        evaluationTraceService.record(
+                trace,
+                "MODEL_REQUEST",
+                "model",
+                "发送模型请求",
+                modelRequestPayload(systemPrompt, model, promptMessages)
+        );
 
         Sinks.Many<AssistantReplyEvent> toolEvents = Sinks.many().replay().all();
         ToolRunContext toolRunContext = new ToolRunContext(
@@ -75,32 +141,53 @@ public class QwenAssistantService implements AssistantService {
                 event -> toolEvents.tryEmitNext(toAssistantEvent(event))
         );
         AtomicReference<TokenUsageDetails> tokenUsage = new AtomicReference<>();
+        AtomicInteger responseChunkIndex = new AtomicInteger();
 
         Flux<AssistantReplyEvent> modelEvents = chatClient.prompt()
-                .system(systemPromptService.currentPrompt())
+                .system(systemPrompt)
                 .messages(promptMessages)
                 .options(OpenAiChatOptions.builder()
-                        .model(modelSelectionService.currentModel())
+                        .model(model)
                         .streamUsage(true)
                         .build())
                 .toolCallbacks(localToolRegistry.callbacks())
                 .toolContext(Map.of(ToolRunContext.CONTEXT_KEY, toolRunContext))
                 .stream()
                 .chatResponse()
+                .doOnNext(response -> {
+                    int chunkIndex = responseChunkIndex.incrementAndGet();
+                    evaluationTraceService.record(
+                            trace,
+                            "MODEL_RESPONSE_CHUNK",
+                            "model",
+                            "收到模型响应块 " + chunkIndex,
+                            Map.of(
+                                    "chunkIndex", chunkIndex,
+                                    "text", responseContent(response),
+                                    "chatResponse", response
+                            )
+                    );
+                })
                 .doOnNext(response -> captureUsage(response, tokenUsage))
-                .map(this::responseContent)
-                .filter(chunk -> chunk != null && !chunk.isEmpty())
-                .map(AssistantReplyEvent::delta)
+                .concatMap(response -> {
+                    List<AssistantReplyEvent> events = new ArrayList<>();
+                    String reasoningContent = responseReasoningContent(response);
+                    if (!reasoningContent.isEmpty()) {
+                        events.add(AssistantReplyEvent.reasoningDelta(reasoningContent));
+                    }
+                    String content = responseContent(response);
+                    if (!content.isEmpty()) {
+                        events.add(AssistantReplyEvent.delta(content));
+                    }
+                    return Flux.fromIterable(events);
+                })
                 .concatWith(Flux.defer(() -> {
                     TokenUsageDetails usage = tokenUsage.get();
                     return usage == null ? Flux.empty() : Flux.just(AssistantReplyEvent.usage(usage));
                 }))
                 .doFinally(signalType -> toolEvents.tryEmitComplete());
 
-        return Flux.concat(
-                Flux.fromIterable(citations).map(AssistantReplyEvent::citation),
-                Flux.merge(toolEvents.asFlux(), modelEvents)
-        );
+        return Flux.merge(toolEvents.asFlux(), modelEvents);
     }
 
     @Override
@@ -143,22 +230,94 @@ public class QwenAssistantService implements AssistantService {
         return response.getResult().getOutput().getText();
     }
 
-    private List<KnowledgeSearchResult> retrieveKnowledge(List<ChatPromptMessage> messages) {
-        String query = messages.reversed().stream()
+    private String responseReasoningContent(ChatResponse response) {
+        if (response.getResult() == null || response.getResult().getOutput() == null) {
+            return "";
+        }
+        Object value = response.getResult().getOutput().getMetadata().get("reasoningContent");
+        return value instanceof String content ? content : "";
+    }
+
+    private KnowledgeRetrieval retrieveKnowledge(
+            String query,
+            EvaluationTraceContext trace,
+            KnowledgeTraceDetails started
+    ) {
+        long startedAt = System.nanoTime();
+        try {
+            List<KnowledgeSearchResult> results = knowledgeService.searchDefault(query)
+                    .stream()
+                    .limit(4)
+                    .toList();
+            evaluationTraceService.record(
+                    trace,
+                    "KNOWLEDGE_RESULT",
+                    "knowledge",
+                    "知识库返回 " + results.size() + " 个片段",
+                    Map.of("query", query, "count", results.size(), "results", results),
+                    elapsedMillis(startedAt)
+            );
+            return new KnowledgeRetrieval(
+                    results,
+                    started.completed(results.size(), elapsedMillis(startedAt))
+            );
+        }
+        catch (Exception error) {
+            LOGGER.warn("知识库检索失败，当前对话将不使用 RAG: {}", error.getMessage());
+            evaluationTraceService.record(
+                    trace,
+                    "KNOWLEDGE_FAILED",
+                    "knowledge",
+                    "知识库检索失败",
+                    Map.of(
+                            "query", query,
+                            "errorType", error.getClass().getName(),
+                            "message", error.getMessage() == null ? "" : error.getMessage()
+                    ),
+                    elapsedMillis(startedAt)
+            );
+            String message = error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage();
+            return new KnowledgeRetrieval(
+                    List.of(),
+                    started.failed(message, elapsedMillis(startedAt))
+            );
+        }
+    }
+
+    private String latestUserMessage(List<ChatPromptMessage> messages) {
+        return messages.reversed().stream()
                 .filter(message -> "USER".equals(message.role()))
                 .map(ChatPromptMessage::content)
                 .findFirst()
                 .orElse("");
-        if (query.isBlank()) {
-            return List.of();
-        }
-        try {
-            return knowledgeService.searchDefault(query).stream().limit(4).toList();
-        }
-        catch (Exception error) {
-            LOGGER.warn("知识库检索失败，当前对话将不使用 RAG: {}", error.getMessage());
-            return List.of();
-        }
+    }
+
+    private Map<String, Object> modelRequestPayload(
+            String systemPrompt,
+            String model,
+            List<Message> promptMessages
+    ) {
+        List<Map<String, Object>> messagePayloads = promptMessages.stream()
+                .map(message -> {
+                    Map<String, Object> payload = new LinkedHashMap<>();
+                    payload.put("role", message instanceof AssistantMessage ? "assistant" : "user");
+                    payload.put("content", message.getText());
+                    return payload;
+                })
+                .toList();
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("provider", "openai-compatible");
+        payload.put("model", model);
+        payload.put("stream", true);
+        payload.put("streamUsage", true);
+        payload.put("system", systemPrompt);
+        payload.put("messages", messagePayloads);
+        payload.put("tools", localToolRegistry.definitions());
+        return payload;
+    }
+
+    private long elapsedMillis(long startedAt) {
+        return Math.max(0, (System.nanoTime() - startedAt) / 1_000_000);
     }
 
     private List<Message> buildPromptMessages(
@@ -197,5 +356,11 @@ public class QwenAssistantService implements AssistantService {
                     .append(citation.excerpt()).append("\n\n");
         }
         return context.toString();
+    }
+
+    private record KnowledgeRetrieval(
+            List<KnowledgeSearchResult> citations,
+            KnowledgeTraceDetails completed
+    ) {
     }
 }

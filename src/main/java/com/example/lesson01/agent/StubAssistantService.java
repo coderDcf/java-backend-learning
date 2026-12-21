@@ -4,6 +4,8 @@ import com.example.lesson01.agent.history.ChatPromptMessage;
 import com.example.lesson01.agent.tool.LocalToolRegistry;
 import com.example.lesson01.agent.tool.ToolCallEvent;
 import com.example.lesson01.agent.tool.ToolRunContext;
+import com.example.lesson01.evaluation.EvaluationTraceContext;
+import com.example.lesson01.evaluation.EvaluationTraceService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.ai.chat.model.ToolContext;
@@ -22,26 +24,40 @@ import java.util.function.Function;
 public class StubAssistantService implements AssistantService {
     private final LocalToolRegistry localToolRegistry;
     private final ObjectMapper objectMapper;
+    private final EvaluationTraceService evaluationTraceService;
 
-    public StubAssistantService(LocalToolRegistry localToolRegistry, ObjectMapper objectMapper) {
+    public StubAssistantService(
+            LocalToolRegistry localToolRegistry,
+            ObjectMapper objectMapper,
+            EvaluationTraceService evaluationTraceService
+    ) {
         this.localToolRegistry = localToolRegistry;
         this.objectMapper = objectMapper;
+        this.evaluationTraceService = evaluationTraceService;
     }
 
     @Override
     public Flux<AssistantReplyEvent> streamReply(
             String sessionId,
             String taskId,
-            List<ChatPromptMessage> messages
+            List<ChatPromptMessage> messages,
+            EvaluationTraceContext trace
     ) {
         String message = messages.reversed().stream()
                 .filter(item -> "USER".equals(item.role()))
                 .map(ChatPromptMessage::content)
                 .findFirst()
                 .orElse("");
+        evaluationTraceService.record(trace, "MODEL_REQUEST", "model", "发送本地模型请求", Map.of(
+                "provider", "stub",
+                "model", "stub",
+                "stream", true,
+                "messages", messages,
+                "tools", localToolRegistry.definitions()
+        ));
         String position = findPosition(message);
         if (position != null) {
-            return toolReply(
+            return traceReply(toolReply(
                     sessionId,
                     taskId,
                     "get_lol_position_guide",
@@ -49,32 +65,32 @@ public class StubAssistantService implements AssistantService {
                     result -> "“" + result.path("position").asText() + "”主要活动在"
                             + result.path("activityArea").asText() + "。主要职责包括："
                             + join(result.path("responsibilities")) + "。"
-            );
+            ), trace);
         }
         String phase = findPhase(message);
         if (phase != null) {
-            return toolReply(
+            return traceReply(toolReply(
                     sessionId,
                     taskId,
                     "get_lol_match_phase_guide",
                     Map.of("phase", phase),
                     result -> result.path("phase").asText() + "的主要目标包括："
                             + join(result.path("primaryObjectives")) + "。"
-            );
+            ), trace);
         }
         String term = findTerm(message);
         if (term != null) {
-            return toolReply(
+            return traceReply(toolReply(
                     sessionId,
                     taskId,
                     "explain_lol_term",
                     Map.of("term", term),
                     result -> result.path("term").asText() + "：" + result.path("definition").asText()
                             + "例如：" + result.path("example").asText()
-            );
+            ), trace);
         }
         if (isGameOverviewQuestion(message)) {
-            return toolReply(
+            return traceReply(toolReply(
                     sessionId,
                     taskId,
                     "get_league_of_legends_overview",
@@ -82,13 +98,13 @@ public class StubAssistantService implements AssistantService {
                     result -> "英雄联盟是" + result.path("gameType").asText()
                             + "，主要地图是“" + result.path("primaryMap").asText() + "”。获胜条件是"
                             + result.path("winCondition").asText() + "。"
-            );
+            ), trace);
         }
-        return Flux.just(
+        return traceReply(Flux.just(
                 "本地对话链路已经接通。",
                 "你刚才的问题是：“" + message + "”。",
                 "当前请求携带了 " + messages.size() + " 条会话消息。"
-        ).map(AssistantReplyEvent::delta);
+        ).map(AssistantReplyEvent::delta), trace);
     }
 
     @Override
@@ -188,5 +204,28 @@ public class StubAssistantService implements AssistantService {
             case COMPLETED -> AssistantReplyEvent.toolCompleted(event.execution());
             case FAILED -> AssistantReplyEvent.toolFailed(event.execution());
         };
+    }
+
+    private Flux<AssistantReplyEvent> traceReply(
+            Flux<AssistantReplyEvent> reply,
+            EvaluationTraceContext trace
+    ) {
+        java.util.concurrent.atomic.AtomicInteger chunkIndex = new java.util.concurrent.atomic.AtomicInteger();
+        return Flux.concat(
+                Flux.just(AssistantReplyEvent.reasoningDelta("正在分析问题，并选择合适的信息来源。")),
+                reply
+        ).doOnNext(event -> {
+            if (!"message.delta".equals(event.type())) {
+                return;
+            }
+            int index = chunkIndex.incrementAndGet();
+            evaluationTraceService.record(
+                    trace,
+                    "MODEL_RESPONSE_CHUNK",
+                    "model",
+                    "收到本地模型响应块 " + index,
+                    Map.of("chunkIndex", index, "text", event.content())
+            );
+        });
     }
 }

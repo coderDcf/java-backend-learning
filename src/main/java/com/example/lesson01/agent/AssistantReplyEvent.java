@@ -8,18 +8,27 @@ public record AssistantReplyEvent(
         String content,
         ToolExecutionDetails tool,
         TokenUsageDetails usage,
-        KnowledgeSearchResult citation
+        KnowledgeSearchResult citation,
+        KnowledgeTraceDetails knowledge
 ) {
     public static AssistantReplyEvent delta(String content) {
-        return new AssistantReplyEvent("message.delta", content, null, null, null);
+        return new AssistantReplyEvent("message.delta", content, null, null, null, null);
+    }
+
+    public static AssistantReplyEvent reasoningDelta(String content) {
+        return new AssistantReplyEvent("message.reasoning.delta", content, null, null, null, null);
     }
 
     public static AssistantReplyEvent usage(TokenUsageDetails usage) {
-        return new AssistantReplyEvent("message.usage", "", null, usage, null);
+        return new AssistantReplyEvent("message.usage", "", null, usage, null, null);
     }
 
     public static AssistantReplyEvent citation(KnowledgeSearchResult citation) {
-        return new AssistantReplyEvent("citation", "", null, null, citation);
+        return new AssistantReplyEvent("citation", "", null, null, citation, null);
+    }
+
+    public static AssistantReplyEvent knowledge(String type, KnowledgeTraceDetails knowledge) {
+        return new AssistantReplyEvent(type, "", null, null, null, knowledge);
     }
 
     public static AssistantReplyEvent toolStarted(ToolExecutionDetails execution) {
@@ -35,6 +44,6 @@ public record AssistantReplyEvent(
     }
 
     private static AssistantReplyEvent toolEvent(String type, ToolExecutionDetails execution) {
-        return new AssistantReplyEvent(type, "", execution, null, null);
+        return new AssistantReplyEvent(type, "", execution, null, null, null);
     }
 }

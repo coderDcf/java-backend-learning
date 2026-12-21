@@ -3,11 +3,13 @@ import { Button, Dropdown, Layout, Menu, Tooltip, Typography } from 'antd'
 import {
   FileTextOutlined,
   DatabaseOutlined,
+  ExperimentOutlined,
   LeftOutlined,
   MenuOutlined,
   MessageOutlined,
   RightOutlined,
   SettingOutlined,
+  TableOutlined,
   ToolOutlined,
   TrophyOutlined,
 } from '@ant-design/icons'
@@ -16,11 +18,13 @@ import { ModelSettings } from './components/ModelSettings'
 import { PromptSettings } from './components/PromptSettings'
 import { ToolCatalog } from './components/ToolCatalog'
 import { KnowledgeBaseManager } from './components/KnowledgeBaseManager'
+import { DatabaseSchemaBrowser } from './components/DatabaseSchemaBrowser'
+import { EvaluationWorkbench } from './components/EvaluationWorkbench'
 
 const { Sider } = Layout
 const { Text } = Typography
 
-type PageKey = 'assistant' | 'knowledge' | 'tools' | 'models' | 'prompt'
+type PageKey = 'assistant' | 'knowledge' | 'database' | 'evaluation' | 'tools' | 'models' | 'prompt'
 
 const PAGE_SUMMARIES: Record<PageKey, { title: string; description: string }> = {
   assistant: {
@@ -34,6 +38,14 @@ const PAGE_SUMMARIES: Record<PageKey, { title: string; description: string }> = 
   knowledge: {
     title: '知识索引',
     description: '管理文档、索引状态和语义检索结果。',
+  },
+  database: {
+    title: '数据库结构',
+    description: '浏览当前连接可见的表、字段、索引和外键。',
+  },
+  evaluation: {
+    title: '对话评测',
+    description: '审查模型请求、知识检索、工具调用和原始响应。',
   },
   models: {
     title: '模型路由',
@@ -97,6 +109,16 @@ export default function App() {
               label: '知识库',
             },
             {
+              key: 'database',
+              icon: <TableOutlined />,
+              label: '数据库结构',
+            },
+            {
+              key: 'evaluation',
+              icon: <ExperimentOutlined />,
+              label: '对话评测',
+            },
+            {
               key: 'tools',
               icon: <ToolOutlined />,
               label: '工具目录',
@@ -146,6 +168,8 @@ export default function App() {
               items: [
                 { key: 'assistant', icon: <MessageOutlined />, label: '智能对话' },
                 { key: 'knowledge', icon: <DatabaseOutlined />, label: '知识库' },
+                { key: 'database', icon: <TableOutlined />, label: '数据库结构' },
+                { key: 'evaluation', icon: <ExperimentOutlined />, label: '对话评测' },
                 { key: 'tools', icon: <ToolOutlined />, label: '工具目录' },
                 { key: 'models', icon: <SettingOutlined />, label: '模型设置' },
                 { key: 'prompt', icon: <FileTextOutlined />, label: '提示词设置' },
@@ -174,6 +198,16 @@ export default function App() {
         {visitedPages.has('knowledge') && (
           <div className={`page-view${activePage === 'knowledge' ? '' : ' page-view-hidden'}`}>
             <KnowledgeBaseManager />
+          </div>
+        )}
+        {visitedPages.has('database') && (
+          <div className={`page-view${activePage === 'database' ? '' : ' page-view-hidden'}`}>
+            <DatabaseSchemaBrowser />
+          </div>
+        )}
+        {visitedPages.has('evaluation') && (
+          <div className={`page-view${activePage === 'evaluation' ? '' : ' page-view-hidden'}`}>
+            <EvaluationWorkbench />
           </div>
         )}
         {visitedPages.has('prompt') && (

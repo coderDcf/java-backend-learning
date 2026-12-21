@@ -1,14 +1,18 @@
 import type { ToolExecutionDetails } from './toolExecution'
 import type { TokenUsageDetails } from './tokenUsage'
 import type { KnowledgeSearchResult } from './knowledge'
-import type { ReasoningTraceDetails } from './reasoning'
+import type { KnowledgeTraceDetails, ReasoningTraceDetails } from './reasoning'
 
 export interface ChatStreamEvent {
   type:
     | 'message.delta'
+    | 'message.reasoning.delta'
     | 'message.usage'
     | 'message.reasoning'
     | 'message.completed'
+    | 'knowledge.started'
+    | 'knowledge.completed'
+    | 'knowledge.failed'
     | 'tool.started'
     | 'tool.completed'
     | 'tool.failed'
@@ -20,6 +24,7 @@ export interface ChatStreamEvent {
   tool: ToolExecutionDetails | null
   usage: TokenUsageDetails | null
   citation: KnowledgeSearchResult | null
+  knowledge: KnowledgeTraceDetails | null
   reasoning: ReasoningTraceDetails | null
 }
 
@@ -28,9 +33,11 @@ interface StreamOptions {
   sessionId: string
   taskId: string
   onDelta: (content: string) => void
+  onReasoningDelta?: (content: string) => void
   onToolEvent?: (event: ChatStreamEvent) => void
   onUsage?: (usage: TokenUsageDetails) => void
   onCitation?: (citation: KnowledgeSearchResult) => void
+  onKnowledgeEvent?: (event: ChatStreamEvent) => void
   onReasoning?: (reasoning: ReasoningTraceDetails) => void
 }
 
@@ -41,9 +48,11 @@ export async function streamAssistantMessage(
     sessionId,
     taskId,
     onDelta,
+    onReasoningDelta,
     onToolEvent,
     onUsage,
     onCitation,
+    onKnowledgeEvent,
     onReasoning,
   }: StreamOptions,
 ): Promise<void> {
@@ -88,9 +97,11 @@ export async function streamAssistantMessage(
 
     const event = JSON.parse(data) as ChatStreamEvent
     if (event.type === 'message.delta') onDelta(event.content)
+    if (event.type === 'message.reasoning.delta') onReasoningDelta?.(event.content)
     if (event.type === 'message.usage' && event.usage) onUsage?.(event.usage)
     if (event.type === 'message.reasoning' && event.reasoning) onReasoning?.(event.reasoning)
     if (event.type === 'citation' && event.citation) onCitation?.(event.citation)
+    if (event.type.startsWith('knowledge.')) onKnowledgeEvent?.(event)
     if (event.type.startsWith('tool.')) onToolEvent?.(event)
     if (event.type === 'error') throw new Error(event.content)
   }

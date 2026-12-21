@@ -8,6 +8,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 
 import java.util.List;
 import java.util.UUID;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
@@ -57,10 +58,12 @@ class ChatHistoryServiceTest {
         TokenUsageDetails usage = new TokenUsageDetails(128, 32, 160);
         ReasoningTraceDetails reasoning = new ReasoningTraceDetails(
                 "基于当前问题和会话上下文直接组织回答。",
+                "先识别问题目标，再组织依赖注入的定义。",
                 "qwen3.7-plus",
                 850,
                 0,
-                0
+                0,
+                List.of()
         );
 
         chatHistoryService.startTurn(sessionId, taskId, "解释一下依赖注入");

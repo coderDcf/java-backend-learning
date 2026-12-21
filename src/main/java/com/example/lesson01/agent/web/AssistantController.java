@@ -5,6 +5,7 @@ import com.example.lesson01.agent.AssistantReplyEvent;
 import com.example.lesson01.agent.AssistantService;
 import com.example.lesson01.agent.ReasoningTraceDetails;
 import com.example.lesson01.agent.TokenUsageDetails;
+import com.example.lesson01.agent.ThinkingStepCollector;
 import com.example.lesson01.agent.history.ChatHistoryService;
 import com.example.lesson01.agent.history.ConversationSummary;
 import com.example.lesson01.agent.history.StoredChatMessage;
@@ -16,6 +17,8 @@ import com.example.lesson01.agent.tool.ToolDefinitionDetails;
 import com.example.lesson01.agent.tool.ToolExecutionDetails;
 import com.example.lesson01.knowledge.KnowledgeSearchResult;
 import com.example.lesson01.knowledge.KnowledgeService;
+import com.example.lesson01.evaluation.EvaluationTraceContext;
+import com.example.lesson01.evaluation.EvaluationTraceService;
 import com.example.lesson01.web.ApiResponse;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
@@ -35,6 +38,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Flux;
 import reactor.core.scheduler.Schedulers;
+import reactor.core.publisher.SignalType;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -55,6 +59,7 @@ public class AssistantController {
     private final ChatHistoryService chatHistoryService;
     private final LocalToolRegistry localToolRegistry;
     private final KnowledgeService knowledgeService;
+    private final EvaluationTraceService evaluationTraceService;
 
     public AssistantController(
             AssistantService assistantService,
@@ -63,7 +68,8 @@ public class AssistantController {
             SystemPromptService systemPromptService,
             ChatHistoryService chatHistoryService,
             LocalToolRegistry localToolRegistry,
-            KnowledgeService knowledgeService
+            KnowledgeService knowledgeService,
+            EvaluationTraceService evaluationTraceService
     ) {
         this.assistantService = assistantService;
         this.properties = properties;
@@ -72,6 +78,7 @@ public class AssistantController {
         this.chatHistoryService = chatHistoryService;
         this.localToolRegistry = localToolRegistry;
         this.knowledgeService = knowledgeService;
+        this.evaluationTraceService = evaluationTraceService;
     }
 
     @GetMapping("/status")
@@ -159,7 +166,16 @@ public class AssistantController {
         String modelName = modelSelectionService.currentModel();
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
         chatHistoryService.startTurn(request.sessionId(), request.taskId(), request.message());
+        EvaluationTraceContext evaluationTrace = evaluationTraceService.start(
+                request.sessionId(),
+                request.taskId(),
+                assistantService.provider(),
+                modelName,
+                request.message()
+        );
         StringBuilder assistantContent = new StringBuilder();
+        StringBuilder reasoningContent = new StringBuilder();
+        ThinkingStepCollector thinkingSteps = new ThinkingStepCollector();
         AtomicReference<TokenUsageDetails> tokenUsage = new AtomicReference<>();
         List<KnowledgeSearchResult> citations = new CopyOnWriteArrayList<>();
         Map<String, ToolExecutionDetails> toolExecutions = new ConcurrentHashMap<>();
@@ -168,11 +184,15 @@ public class AssistantController {
                 .streamReply(
                         request.sessionId(),
                         request.taskId(),
-                        chatHistoryService.getPromptMessages(request.sessionId())
+                        chatHistoryService.getPromptMessages(request.sessionId()),
+                        evaluationTrace
                 )
                 .doOnNext(replyEvent -> {
                     if ("message.delta".equals(replyEvent.type())) {
                         assistantContent.append(replyEvent.content());
+                    }
+                    if ("message.reasoning.delta".equals(replyEvent.type())) {
+                        reasoningContent.append(replyEvent.content());
                     }
                     if ("message.usage".equals(replyEvent.type())) {
                         tokenUsage.set(replyEvent.usage());
@@ -183,6 +203,8 @@ public class AssistantController {
                     if (replyEvent.tool() != null) {
                         toolExecutions.put(replyEvent.tool().id(), replyEvent.tool());
                     }
+                    thinkingSteps.accept(replyEvent);
+                    traceReplyEvent(evaluationTrace, replyEvent);
                 })
                 .map(replyEvent -> event(
                         replyEvent.type(),
@@ -194,7 +216,9 @@ public class AssistantController {
                             modelName,
                             startedAtNanos,
                             citations.size(),
-                            toolExecutions.size()
+                            toolExecutions.size(),
+                            reasoningContent.toString(),
+                            thinkingSteps.steps()
                     );
                     long messageId = chatHistoryService.saveAssistantMessage(
                             request.sessionId(),
@@ -204,6 +228,11 @@ public class AssistantController {
                             reasoning
                     );
                     knowledgeService.saveCitations(messageId, citations);
+                    evaluationTraceService.complete(
+                            evaluationTrace,
+                            assistantContent.toString(),
+                            tokenUsage.get()
+                    );
                     return Flux.just(
                             event(
                                     "message.reasoning",
@@ -224,6 +253,7 @@ public class AssistantController {
         return deltas.concatWith(completed)
                 .onErrorResume(error -> {
                     LOGGER.warn("对话处理失败: {}: {}", error.getClass().getSimpleName(), error.getMessage());
+                    persistEvaluationFailure(evaluationTrace, error);
                     return Flux.just(event(
                             "error",
                             ChatStreamEvent.error(
@@ -232,6 +262,14 @@ public class AssistantController {
                                     request.taskId()
                             )
                     ));
+                })
+                .doFinally(signalType -> {
+                    if (signalType == SignalType.CANCEL) {
+                        persistEvaluationFailure(
+                                evaluationTrace,
+                                new IllegalStateException("客户端在回答完成前取消了请求")
+                        );
+                    }
                 });
     }
 
@@ -250,11 +288,17 @@ public class AssistantController {
         if ("message.delta".equals(event.type())) {
             return ChatStreamEvent.delta(event.content(), sessionId, taskId);
         }
+        if ("message.reasoning.delta".equals(event.type())) {
+            return ChatStreamEvent.reasoningDelta(event.content(), sessionId, taskId);
+        }
         if ("message.usage".equals(event.type())) {
             return ChatStreamEvent.usage(event.usage(), sessionId, taskId);
         }
         if ("citation".equals(event.type())) {
             return ChatStreamEvent.citation(event.citation(), sessionId, taskId);
+        }
+        if (event.knowledge() != null) {
+            return ChatStreamEvent.knowledge(event.type(), event.knowledge(), sessionId, taskId);
         }
         return ChatStreamEvent.tool(
                 event.type(),
@@ -282,11 +326,59 @@ public class AssistantController {
         return "模型服务暂时不可用，请稍后重试";
     }
 
+    private void traceReplyEvent(
+            EvaluationTraceContext trace,
+            AssistantReplyEvent replyEvent
+    ) {
+        if (replyEvent.tool() != null) {
+            String type = switch (replyEvent.type()) {
+                case "tool.started" -> "TOOL_STARTED";
+                case "tool.completed" -> "TOOL_COMPLETED";
+                case "tool.failed" -> "TOOL_FAILED";
+                default -> "TOOL_EVENT";
+            };
+            String title = switch (type) {
+                case "TOOL_STARTED" -> "模型请求调用工具 " + replyEvent.tool().name();
+                case "TOOL_COMPLETED" -> "工具返回结果 " + replyEvent.tool().name();
+                case "TOOL_FAILED" -> "工具调用失败 " + replyEvent.tool().name();
+                default -> "工具事件 " + replyEvent.tool().name();
+            };
+            evaluationTraceService.record(
+                    trace,
+                    type,
+                    "tool",
+                    title,
+                    replyEvent.tool(),
+                    replyEvent.tool().durationMs()
+            );
+        }
+        if ("message.usage".equals(replyEvent.type()) && replyEvent.usage() != null) {
+            evaluationTraceService.record(
+                    trace,
+                    "TOKEN_USAGE",
+                    "model",
+                    "模型返回 Token 用量",
+                    replyEvent.usage()
+            );
+        }
+    }
+
+    private void persistEvaluationFailure(EvaluationTraceContext trace, Throwable error) {
+        try {
+            evaluationTraceService.fail(trace, error);
+        }
+        catch (RuntimeException traceError) {
+            LOGGER.warn("评测追踪保存失败: {}", traceError.getMessage());
+        }
+    }
+
     private ReasoningTraceDetails reasoningTrace(
             String modelName,
             long startedAtNanos,
             int citationCount,
-            int toolCount
+            int toolCount,
+            String reasoningContent,
+            List<com.example.lesson01.agent.ThinkingStepDetails> thinkingSteps
     ) {
         String summary;
         if (citationCount > 0 && toolCount > 0) {
@@ -302,6 +394,14 @@ public class AssistantController {
             summary = "基于当前问题和会话上下文直接组织回答。";
         }
         long durationMs = Math.max(0, (System.nanoTime() - startedAtNanos) / 1_000_000);
-        return new ReasoningTraceDetails(summary, modelName, durationMs, citationCount, toolCount);
+        return new ReasoningTraceDetails(
+                summary,
+                reasoningContent.isBlank() ? null : reasoningContent,
+                modelName,
+                durationMs,
+                citationCount,
+                toolCount,
+                thinkingSteps
+        );
     }
 }

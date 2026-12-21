@@ -11,6 +11,7 @@ import {
   CloseCircleOutlined,
   CompassOutlined,
   CopyOutlined,
+  DatabaseOutlined,
   DeleteOutlined,
   HistoryOutlined,
   LoadingOutlined,
@@ -30,7 +31,11 @@ import { streamAssistantMessage } from '../api/chat'
 import type { ToolExecutionDetails, ToolExecutionStatus } from '../api/toolExecution'
 import type { TokenUsageDetails } from '../api/tokenUsage'
 import type { KnowledgeSearchResult } from '../api/knowledge'
-import type { ReasoningTraceDetails } from '../api/reasoning'
+import type {
+  KnowledgeTraceDetails,
+  ReasoningTraceDetails,
+  ThinkingStepDetails,
+} from '../api/reasoning'
 import {
   deleteConversation,
   getConversationMessages,
@@ -56,12 +61,196 @@ interface ChatMessage {
   tools?: ToolActivity[]
   citations?: KnowledgeSearchResult[]
   reasoning?: ReasoningTraceDetails | null
+  reasoningContent?: string | null
+  thinkingSteps?: ThinkingStepDetails[]
 }
 
 type ToolActivity = ToolExecutionDetails
 
 function formatReasoningDuration(value: number): string {
   return value < 1000 ? `${value} ms` : `${(value / 1000).toFixed(1)} s`
+}
+
+function appendReasoningThinkingStep(
+  current: ThinkingStepDetails[] | undefined,
+  delta: string,
+): ThinkingStepDetails[] {
+  const steps = [...(current ?? [])]
+  const last = steps.at(-1)
+  if (last?.type === 'REASONING') {
+    steps[steps.length - 1] = { ...last, content: (last.content ?? '') + delta }
+    return steps
+  }
+  steps.push({
+    id: `reasoning-${steps.length + 1}`,
+    type: 'REASONING',
+    status: 'SUCCESS',
+    title: '模型思考',
+    content: delta,
+    tool: null,
+    knowledge: null,
+    citations: [],
+  })
+  return steps
+}
+
+function upsertKnowledgeThinkingStep(
+  current: ThinkingStepDetails[] | undefined,
+  knowledge: KnowledgeTraceDetails,
+): ThinkingStepDetails[] {
+  const steps = [...(current ?? [])]
+  const index = steps.findIndex((step) => step.type === 'KNOWLEDGE' && step.id === knowledge.id)
+  const next: ThinkingStepDetails = {
+    id: knowledge.id,
+    type: 'KNOWLEDGE',
+    status: knowledge.status,
+    title: '查询知识库',
+    content: null,
+    tool: null,
+    knowledge,
+    citations: index < 0 ? [] : steps[index].citations,
+  }
+  if (index < 0) steps.push(next)
+  else steps[index] = next
+  return steps
+}
+
+function appendThinkingCitation(
+  current: ThinkingStepDetails[] | undefined,
+  citation: KnowledgeSearchResult,
+): ThinkingStepDetails[] {
+  const steps = [...(current ?? [])]
+  for (let index = steps.length - 1; index >= 0; index -= 1) {
+    const step = steps[index]
+    if (step.type !== 'KNOWLEDGE') continue
+    if (step.citations.some((item) => item.chunkId === citation.chunkId)) return steps
+    steps[index] = { ...step, citations: [...step.citations, citation] }
+    break
+  }
+  return steps
+}
+
+function upsertToolThinkingStep(
+  current: ThinkingStepDetails[] | undefined,
+  tool: ToolExecutionDetails,
+): ThinkingStepDetails[] {
+  const steps = [...(current ?? [])]
+  const id = `tool-${tool.id}`
+  const index = steps.findIndex((step) => step.type === 'TOOL' && step.id === id)
+  const next: ThinkingStepDetails = {
+    id,
+    type: 'TOOL',
+    status: tool.status,
+    title: getToolDisplayName(tool.name),
+    content: null,
+    tool,
+    knowledge: null,
+    citations: [],
+  }
+  if (index < 0) steps.push(next)
+  else steps[index] = next
+  return steps
+}
+
+function ThinkingProcessPanel({
+  steps,
+  streaming,
+  onToggle,
+}: {
+  steps: ThinkingStepDetails[]
+  streaming: boolean
+  onToggle: (element: HTMLDetailsElement, open: boolean) => void
+}) {
+  const bodyRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (streaming && bodyRef.current) {
+      bodyRef.current.scrollTop = bodyRef.current.scrollHeight
+    }
+  }, [steps, streaming])
+
+  return (
+    <details
+      className="thinking-process-panel"
+      open={streaming || undefined}
+      onToggle={(event) => onToggle(event.currentTarget, event.currentTarget.open)}
+    >
+      <summary>
+        <span className="thinking-process-icon">
+          {streaming ? <LoadingOutlined spin /> : <BulbOutlined />}
+        </span>
+        <span>{streaming ? '正在思考' : '思考过程'}</span>
+        <span>{steps.length} 个步骤</span>
+        <RightOutlined />
+      </summary>
+      <div ref={bodyRef} className="thinking-process-content">
+        {steps.map((step) => (
+          <div className={`thinking-step is-${step.type.toLowerCase()}`} key={step.id}>
+            <span className="thinking-step-marker">
+              {step.type === 'KNOWLEDGE' && <DatabaseOutlined />}
+              {step.type === 'TOOL' && <ToolOutlined />}
+              {step.type === 'REASONING' && <BulbOutlined />}
+            </span>
+            <div className="thinking-step-main">
+              {step.type === 'REASONING' && (
+                <>
+                  <Text strong>{step.title}</Text>
+                  <div className="thinking-reasoning-text">{step.content}</div>
+                </>
+              )}
+              {step.type === 'KNOWLEDGE' && step.knowledge && (
+                <KnowledgeThinkingStep step={step} onToggle={onToggle} />
+              )}
+              {step.type === 'TOOL' && step.tool && (
+                <ToolExecutionPanel tool={step.tool} onToggle={onToggle} />
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+    </details>
+  )
+}
+
+function KnowledgeThinkingStep({
+  step,
+  onToggle,
+}: {
+  step: ThinkingStepDetails
+  onToggle: (element: HTMLDetailsElement, open: boolean) => void
+}) {
+  const knowledge = step.knowledge!
+  const status = knowledge.status === 'RUNNING'
+    ? '查询中'
+    : knowledge.status === 'FAILED' ? '查询失败' : `命中 ${knowledge.resultCount} 个片段`
+  return (
+    <div className="thinking-knowledge-step">
+      <div className="thinking-step-heading">
+        <Text strong>查询知识库</Text>
+        <span className={`thinking-step-status is-${knowledge.status.toLowerCase()}`}>{status}</span>
+      </div>
+      <Text code>{knowledge.query}</Text>
+      {knowledge.durationMs !== null && (
+        <Text type="secondary">{formatReasoningDuration(knowledge.durationMs)}</Text>
+      )}
+      {knowledge.errorMessage && <Text type="danger">{knowledge.errorMessage}</Text>}
+      {step.citations.map((citation, index) => (
+        <details
+          className="thinking-citation"
+          key={citation.chunkId}
+          onToggle={(event) => onToggle(event.currentTarget, event.currentTarget.open)}
+        >
+          <summary>
+            <span>{index + 1}</span>
+            <span>{citation.fileName}</span>
+            <span>{(citation.score * 100).toFixed(0)}%</span>
+            <RightOutlined />
+          </summary>
+          <Paragraph>{citation.excerpt}</Paragraph>
+        </details>
+      ))}
+    </div>
+  )
 }
 
 function ReasoningPanel({
@@ -92,36 +281,6 @@ function ReasoningPanel({
         </dl>
       </div>
     </details>
-  )
-}
-
-function CitationList({
-  citations,
-  onToggle,
-}: {
-  citations: KnowledgeSearchResult[]
-  onToggle: (element: HTMLDetailsElement, open: boolean) => void
-}) {
-  return (
-    <div className="message-citations" aria-label="知识库引用">
-      <Text strong>参考资料</Text>
-      {citations.map((citation, index) => (
-        <details
-          className="message-citation"
-          key={citation.chunkId}
-          onToggle={(event) => onToggle(event.currentTarget, event.currentTarget.open)}
-        >
-          <summary>
-            <span className="message-citation-index">{index + 1}</span>
-            <span className="message-citation-name">{citation.fileName}</span>
-            {citation.pageNumber !== null && <span>第 {citation.pageNumber} 页</span>}
-            <span>{(citation.score * 100).toFixed(0)}%</span>
-            <RightOutlined />
-          </summary>
-          <Paragraph>{citation.excerpt}</Paragraph>
-        </details>
-      ))}
-    </div>
   )
 }
 
@@ -368,7 +527,7 @@ export function ChatHome() {
     setMessages((current) => [
       ...current,
       { id: `${taskId}:user`, role: 'user', content, taskId, createdAt },
-      { id: assistantId, role: 'assistant', content: '', taskId, createdAt },
+      { id: assistantId, role: 'assistant', content: '', reasoningContent: '', taskId, createdAt },
     ])
     if (!conversationTitle) setConversationTitle(content)
     setDraft('')
@@ -390,6 +549,17 @@ export function ChatHome() {
               : message
           )))
         },
+        onReasoningDelta: (delta) => {
+          setMessages((current) => current.map((message) => (
+            message.id === assistantId
+              ? {
+                  ...message,
+                  reasoningContent: (message.reasoningContent ?? '') + delta,
+                  thinkingSteps: appendReasoningThinkingStep(message.thinkingSteps, delta),
+                }
+              : message
+          )))
+        },
         onToolEvent: (event) => {
           if (!event.tool) return
           const nextTool = event.tool
@@ -400,11 +570,13 @@ export function ChatHome() {
             const existingIndex = tools.findIndex((tool) => (
               tool.id === nextTool.id
             ))
-            if (existingIndex < 0) return { ...message, tools: [...tools, nextTool] }
-
+            const nextTools = existingIndex < 0
+              ? [...tools, nextTool]
+              : tools.map((tool, index) => index === existingIndex ? nextTool : tool)
             return {
               ...message,
-              tools: tools.map((tool, index) => index === existingIndex ? nextTool : tool),
+              tools: nextTools,
+              thinkingSteps: upsertToolThinkingStep(message.thinkingSteps, nextTool),
             }
           }))
         },
@@ -418,12 +590,39 @@ export function ChatHome() {
             if (message.id !== assistantId) return message
             const citations = message.citations ?? []
             if (citations.some((item) => item.chunkId === citation.chunkId)) return message
-            return { ...message, citations: [...citations, citation] }
+            return {
+              ...message,
+              citations: [...citations, citation],
+              thinkingSteps: appendThinkingCitation(message.thinkingSteps, citation),
+            }
           }))
+        },
+        onKnowledgeEvent: (event) => {
+          if (!event.knowledge) return
+          setMessages((current) => current.map((message) => (
+            message.id === assistantId
+              ? {
+                  ...message,
+                  thinkingSteps: upsertKnowledgeThinkingStep(
+                    message.thinkingSteps,
+                    event.knowledge!,
+                  ),
+                }
+              : message
+          )))
         },
         onReasoning: (reasoning) => {
           setMessages((current) => current.map((message) => (
-            message.id === assistantId ? { ...message, reasoning } : message
+            message.id === assistantId
+              ? {
+                  ...message,
+                  reasoning,
+                  reasoningContent: reasoning.content ?? message.reasoningContent,
+                  thinkingSteps: reasoning.steps.length > 0
+                    ? reasoning.steps
+                    : message.thinkingSteps,
+                }
+              : message
           )))
         },
       })
@@ -431,7 +630,10 @@ export function ChatHome() {
       if (!(requestError instanceof DOMException && requestError.name === 'AbortError')) {
         setError(requestError instanceof Error ? requestError.message : '对话请求失败，请稍后重试')
         setMessages((current) => current.filter((message) => (
-          message.id !== assistantId || message.content.length > 0
+          message.id !== assistantId
+          || message.content.length > 0
+          || Boolean(message.reasoningContent)
+          || Boolean(message.thinkingSteps?.length)
         )))
       }
     } finally {
@@ -456,6 +658,8 @@ export function ChatHome() {
         tools: message.tools,
         citations: message.citations,
         reasoning: message.reasoning,
+        reasoningContent: message.reasoning?.content,
+        thinkingSteps: message.reasoning?.steps,
       })))
       setConversationTitle(session.title)
       setSessionId(session.sessionId)
@@ -708,7 +912,12 @@ export function ChatHome() {
             ) : (
               <section className="conversation" aria-label="对话内容" aria-live="polite">
                 {messages.filter((message) => (
-                  message.content || message.tools?.length || message.citations?.length || message.reasoning
+                  message.content
+                  || message.reasoningContent
+                  || message.thinkingSteps?.length
+                  || message.tools?.length
+                  || message.citations?.length
+                  || message.reasoning
                 )).map((message) => (
                   <div className={`message-row message-${message.role}`} key={message.id}>
                     {message.role === 'assistant' && (
@@ -716,16 +925,15 @@ export function ChatHome() {
                     )}
                     <div className="message-stack">
                       <div className="message-content">
-                        {message.tools && message.tools.length > 0 && (
-                          <div className="tool-activity-list" aria-label="工具调用状态">
-                            {message.tools.map((tool) => (
-                              <ToolExecutionPanel
-                                key={tool.id}
-                                tool={tool}
-                                onToggle={keepToolPanelVisible}
-                              />
-                            ))}
-                          </div>
+                        {message.role === 'assistant'
+                          && message.thinkingSteps
+                          && message.thinkingSteps.length > 0
+                          && (
+                          <ThinkingProcessPanel
+                            steps={message.thinkingSteps}
+                            streaming={responding && message.id === messages.at(-1)?.id}
+                            onToggle={keepToolPanelVisible}
+                          />
                         )}
                         {message.role === 'assistant' ? (
                           message.content && <div className="markdown-content">
@@ -746,12 +954,6 @@ export function ChatHome() {
                         {message.role === 'assistant' && message.reasoning && (
                           <ReasoningPanel
                             reasoning={message.reasoning}
-                            onToggle={keepToolPanelVisible}
-                          />
-                        )}
-                        {message.role === 'assistant' && message.citations && message.citations.length > 0 && (
-                          <CitationList
-                            citations={message.citations}
                             onToggle={keepToolPanelVisible}
                           />
                         )}
@@ -781,14 +983,19 @@ export function ChatHome() {
                     </div>
                   </div>
                 ))}
-                {responding && (
+                {responding
+                  && !messages.at(-1)?.content
+                  && !messages.at(-1)?.reasoningContent
+                  && !messages.at(-1)?.thinkingSteps?.length
+                  && !messages.at(-1)?.tools?.length
+                  && (
                   <div className="message-row message-assistant">
                     <span className="message-avatar" aria-hidden="true"><RobotOutlined /></span>
                     <div className="typing-indicator" aria-label="正在回复">
                       <span /><span /><span />
                     </div>
                   </div>
-                )}
+                  )}
                 {error && (
                   <Alert
                     className="chat-error"
