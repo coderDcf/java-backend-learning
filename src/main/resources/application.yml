@@ -30,7 +30,6 @@ spring:
 app:
   ai:
     provider: qwen
-    model: ${QWEN_MODEL:qwen3.7-plus}
     api-key: ${DASHSCOPE_API_KEY:}
   knowledge:
     enabled: ${RAG_ENABLED:true}

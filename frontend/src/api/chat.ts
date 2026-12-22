@@ -2,6 +2,7 @@ import type { ToolExecutionDetails } from './toolExecution'
 import type { TokenUsageDetails } from './tokenUsage'
 import type { KnowledgeSearchResult } from './knowledge'
 import type { KnowledgeTraceDetails, ReasoningTraceDetails } from './reasoning'
+import { apiUrl } from './url'
 
 export interface ChatStreamEvent {
   type:
@@ -29,6 +30,7 @@ export interface ChatStreamEvent {
 }
 
 interface StreamOptions {
+  agentId: number
   signal: AbortSignal
   sessionId: string
   taskId: string
@@ -45,6 +47,7 @@ export async function streamAssistantMessage(
   message: string,
   {
     signal,
+    agentId,
     sessionId,
     taskId,
     onDelta,
@@ -59,7 +62,7 @@ export async function streamAssistantMessage(
   let response: Response
 
   try {
-    response = await fetch('/api/assistant/messages', {
+    response = await fetch(apiUrl('/api/agents/messages', { agentId }), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

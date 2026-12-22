@@ -5,7 +5,6 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 @ConfigurationProperties(prefix = "app.ai")
 public record AgentProperties(
         String provider,
-        String model,
         String apiKey
 ) {
     public boolean isQwenConfigured() {

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Alert, Button, Empty, Flex, Input, Popconfirm, Spin, Tooltip, Typography } from 'antd'
+import { Alert, Button, Empty, Flex, Input, Popconfirm, Select, Spin, Tooltip, Typography } from 'antd'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import {
@@ -44,6 +44,7 @@ import {
 } from '../api/history'
 import { createCompactId } from '../utils/ids'
 import { getToolDisplayName } from '../utils/toolLabels'
+import { useAgentWorkspace } from '../contexts/AgentWorkspaceContext'
 import { BlurText } from './BlurText'
 import ElectricBorder from './ElectricBorder'
 import GlowCursor from './GlowCursor'
@@ -287,35 +288,40 @@ function ReasoningPanel({
 const STARTERS = [
   {
     icon: <UserOutlined />,
-    title: '认识一位英雄',
-    prompt: '介绍一下亚索的背景、定位和核心玩法',
+    title: '能力概览',
+    prompt: '你能帮助我完成哪些任务？请简要介绍你的能力范围。',
     tone: 'blue',
   },
   {
     icon: <ThunderboltOutlined />,
-    title: '了解技能机制',
-    prompt: '详细介绍拉克丝的技能和连招思路',
+    title: '任务拆解',
+    prompt: '请说明你会如何把一个复杂任务拆解成可执行的步骤。',
     tone: 'red',
   },
   {
     icon: <CompassOutlined />,
-    title: '选择分路定位',
-    prompt: '英雄联盟五个位置分别适合什么类型的玩家？',
+    title: '工作方式',
+    prompt: '请介绍你的工作方式，以及我怎样提供信息能获得更好的结果。',
     tone: 'green',
   },
   {
     icon: <BookOutlined />,
-    title: '快速入门游戏',
-    prompt: '给刚接触英雄联盟的新手介绍基础玩法和获胜条件',
+    title: '开始协作',
+    prompt: '请先简要介绍自己，然后等待我提供具体任务。',
     tone: 'gold',
   },
 ] as const
 
-function getActiveSessionId(): string {
-  const existing = sessionStorage.getItem(ACTIVE_SESSION_KEY)
+function activeSessionKey(agentId: number): string {
+  return `${ACTIVE_SESSION_KEY}.${agentId}`
+}
+
+function getActiveSessionId(agentId: number): string {
+  const key = activeSessionKey(agentId)
+  const existing = sessionStorage.getItem(key)
   if (existing) return existing
   const sessionId = createCompactId()
-  sessionStorage.setItem(ACTIVE_SESSION_KEY, sessionId)
+  sessionStorage.setItem(key, sessionId)
   return sessionId
 }
 
@@ -451,35 +457,68 @@ function ToolExecutionPanel({ tool, onToggle }: ToolExecutionPanelProps) {
 }
 
 export function ChatHome() {
+  const {
+    activeAgents,
+    selectedAgent,
+    loading: agentsLoading,
+    error: agentError,
+    selectAgent,
+  } = useAgentWorkspace()
+  const selectedAgentId = selectedAgent?.id ?? null
   const [draft, setDraft] = useState('')
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [responding, setResponding] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [historyError, setHistoryError] = useState<string | null>(null)
-  const [sessionId, setSessionId] = useState(getActiveSessionId)
+  const [sessionId, setSessionId] = useState('')
   const [conversationTitle, setConversationTitle] = useState('')
   const [history, setHistory] = useState<ConversationSummary[]>([])
-  const [historyLoading, setHistoryLoading] = useState(true)
+  const [historyLoading, setHistoryLoading] = useState(false)
   const [openingSessionId, setOpeningSessionId] = useState<string | null>(null)
   const [deletingSessionId, setDeletingSessionId] = useState<string | null>(null)
   const [historyQuery, setHistoryQuery] = useState('')
   const [historyOpen, setHistoryOpen] = useState(false)
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null)
   const activeRequest = useRef<AbortController | null>(null)
+  const historyLoadVersion = useRef(0)
   const copyResetTimer = useRef<number | null>(null)
   const chatCanvasRef = useRef<HTMLDivElement | null>(null)
 
   const loadHistory = useCallback(async () => {
+    if (selectedAgentId === null) {
+      setHistory([])
+      setHistoryLoading(false)
+      return
+    }
+    const version = ++historyLoadVersion.current
     setHistoryLoading(true)
     setHistoryError(null)
     try {
-      setHistory(await getConversations())
+      const nextHistory = await getConversations(selectedAgentId)
+      if (version === historyLoadVersion.current) setHistory(nextHistory)
     } catch (loadError) {
-      setHistoryError(loadError instanceof Error ? loadError.message : '历史对话加载失败')
+      if (version === historyLoadVersion.current) {
+        setHistoryError(loadError instanceof Error ? loadError.message : '历史对话加载失败')
+      }
     } finally {
-      setHistoryLoading(false)
+      if (version === historyLoadVersion.current) setHistoryLoading(false)
     }
-  }, [])
+  }, [selectedAgentId])
+
+  useEffect(() => {
+    historyLoadVersion.current += 1
+    activeRequest.current?.abort()
+    activeRequest.current = null
+    setMessages([])
+    setConversationTitle('')
+    setDraft('')
+    setError(null)
+    setHistory([])
+    setHistoryError(null)
+    setHistoryOpen(false)
+    setResponding(false)
+    setSessionId(selectedAgentId === null ? '' : getActiveSessionId(selectedAgentId))
+  }, [selectedAgentId])
 
   useEffect(() => {
     void loadHistory()
@@ -519,7 +558,7 @@ export function ChatHome() {
 
   const submit = async (value = draft) => {
     const content = value.trim()
-    if (!content || responding) return
+    if (!content || responding || selectedAgentId === null || !sessionId) return
 
     const taskId = createCompactId()
     const assistantId = `${taskId}:assistant`
@@ -539,6 +578,7 @@ export function ChatHome() {
 
     try {
       await streamAssistantMessage(content, {
+        agentId: selectedAgentId,
         signal: controller.signal,
         sessionId,
         taskId,
@@ -644,10 +684,11 @@ export function ChatHome() {
   }
 
   const openConversation = async (session: ConversationSummary) => {
+    if (selectedAgentId === null) return
     setOpeningSessionId(session.sessionId)
     setHistoryError(null)
     try {
-      const storedMessages = await getConversationMessages(session.sessionId)
+      const storedMessages = await getConversationMessages(selectedAgentId, session.sessionId)
       setMessages(storedMessages.map((message) => ({
         id: `stored:${message.id}`,
         role: message.role === 'ASSISTANT' ? 'assistant' : 'user',
@@ -663,7 +704,7 @@ export function ChatHome() {
       })))
       setConversationTitle(session.title)
       setSessionId(session.sessionId)
-      sessionStorage.setItem(ACTIVE_SESSION_KEY, session.sessionId)
+      sessionStorage.setItem(activeSessionKey(selectedAgentId), session.sessionId)
       setDraft('')
       setError(null)
       setHistoryOpen(false)
@@ -675,6 +716,7 @@ export function ChatHome() {
   }
 
   const startNewConversation = () => {
+    if (selectedAgentId === null) return
     activeRequest.current?.abort()
     activeRequest.current = null
     setMessages([])
@@ -684,18 +726,18 @@ export function ChatHome() {
     setResponding(false)
     setHistoryOpen(false)
     const nextSessionId = createCompactId()
-    sessionStorage.setItem(ACTIVE_SESSION_KEY, nextSessionId)
+    sessionStorage.setItem(activeSessionKey(selectedAgentId), nextSessionId)
     setSessionId(nextSessionId)
     void loadHistory()
   }
 
   const deleteHistoryConversation = async (session: ConversationSummary) => {
-    if (deletingSessionId !== null || responding) return
+    if (deletingSessionId !== null || responding || selectedAgentId === null) return
 
     setDeletingSessionId(session.sessionId)
     setHistoryError(null)
     try {
-      await deleteConversation(session.sessionId)
+      await deleteConversation(selectedAgentId, session.sessionId)
       setHistory((current) => current.filter((item) => item.sessionId !== session.sessionId))
       if (session.sessionId === sessionId) startNewConversation()
     } catch (deleteError) {
@@ -756,6 +798,7 @@ export function ChatHome() {
             className="history-new-button"
             type="primary"
             icon={<PlusOutlined />}
+            disabled={selectedAgentId === null}
             onClick={startNewConversation}
           >
             新对话
@@ -861,9 +904,21 @@ export function ChatHome() {
             </Tooltip>
             <div className="chat-stage-title">
               <Text strong>{conversationTitle || '新对话'}</Text>
-              <Text>英雄联盟介绍助手</Text>
+              <Text>{selectedAgent?.name ?? '请选择 Agent'}</Text>
             </div>
-            <span className="assistant-online"><span /> 在线</span>
+            <Select
+              className="chat-agent-select"
+              value={selectedAgentId ?? undefined}
+              loading={agentsLoading}
+              disabled={responding || activeAgents.length === 0}
+              placeholder="选择 Agent"
+              aria-label="选择 Agent"
+              options={activeAgents.map((agent) => ({ value: agent.id, label: agent.name }))}
+              onChange={selectAgent}
+            />
+            <span className={`assistant-online${selectedAgent ? '' : ' is-offline'}`}>
+              <span /> {selectedAgent ? '已选择' : '未选择'}
+            </span>
           </header>
 
           <GlowCursor
@@ -885,12 +940,23 @@ export function ChatHome() {
                   <RobotOutlined />
                   <span className="assistant-status" />
                 </div>
-                <Text className="welcome-kicker">英雄联盟介绍助手</Text>
-                <Title id="chat-title" level={1}>今天想了解什么？</Title>
+                <Text className="welcome-kicker">当前 Agent</Text>
+                <Title id="chat-title" level={1}>
+                  {selectedAgent?.name ?? '选择一个 Agent'}
+                </Title>
+                {selectedAgent && (
+                  <div className="welcome-agent-meta" aria-label="当前 Agent 配置">
+                    <Text>{selectedAgent.slug}</Text>
+                    <Text>{selectedAgent.modelName}</Text>
+                  </div>
+                )}
                 <Paragraph className="welcome-copy">
-                  从英雄背景、技能机制、分路定位或游戏玩法开始。
+                  {selectedAgent
+                    ? selectedAgent.description ?? '该 Agent 未设置描述，可以直接输入任务开始对话。'
+                    : '请先在 Agent 管理中启用一个 Agent。'}
                 </Paragraph>
 
+                {selectedAgent && (
                 <div className="starter-grid" aria-label="常用对话开场">
                   {STARTERS.map((starter) => (
                     <button
@@ -907,6 +973,9 @@ export function ChatHome() {
                     </button>
                   ))}
                 </div>
+                )}
+
+                {agentError && <Alert type="error" showIcon title={agentError} />}
 
               </section>
             ) : (
@@ -1053,6 +1122,7 @@ export function ChatHome() {
                   maxLength={2000}
                   aria-label="输入你的问题"
                   value={draft}
+                  disabled={selectedAgentId === null}
                   onChange={(event) => setDraft(event.target.value)}
                   onKeyDown={(event) => {
                     if (event.key === 'Enter' && !event.shiftKey) {
@@ -1078,14 +1148,14 @@ export function ChatHome() {
                         htmlType="submit"
                         icon={<SendOutlined />}
                         aria-label="发送消息"
-                        disabled={!draft.trim()}
+                        disabled={!draft.trim() || selectedAgentId === null}
                       />
                     </Tooltip>
                   )}
                 </Flex>
               </form>
             </ElectricBorder>
-            <Text type="secondary" className="composer-note">内容仅供游戏交流参考，请以当前版本与官方资料为准。</Text>
+            <Text type="secondary" className="composer-note">Agent 输出可能存在偏差，请核对关键信息。</Text>
               </div>
             </div>
           </GlowCursor>

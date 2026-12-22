@@ -9,9 +9,8 @@ import com.example.lesson01.agent.ThinkingStepCollector;
 import com.example.lesson01.agent.history.ChatHistoryService;
 import com.example.lesson01.agent.history.ConversationSummary;
 import com.example.lesson01.agent.history.StoredChatMessage;
-import com.example.lesson01.agent.model.ModelSelectionService;
-import com.example.lesson01.agent.prompt.SystemPromptService;
-import com.example.lesson01.agent.prompt.SystemPromptSettings;
+import com.example.lesson01.agent.runtime.AgentRuntimeConfig;
+import com.example.lesson01.agent.runtime.AgentRuntimeService;
 import com.example.lesson01.agent.tool.LocalToolRegistry;
 import com.example.lesson01.agent.tool.ToolDefinitionDetails;
 import com.example.lesson01.agent.tool.ToolExecutionDetails;
@@ -29,9 +28,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.DeleteMapping;
-import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -48,14 +45,13 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
 
 @RestController
-@RequestMapping("/api/assistant")
+@RequestMapping("/api/agents")
 public class AssistantController {
     private static final Logger LOGGER = LoggerFactory.getLogger(AssistantController.class);
 
     private final AssistantService assistantService;
     private final AgentProperties properties;
-    private final ModelSelectionService modelSelectionService;
-    private final SystemPromptService systemPromptService;
+    private final AgentRuntimeService agentRuntimeService;
     private final ChatHistoryService chatHistoryService;
     private final LocalToolRegistry localToolRegistry;
     private final KnowledgeService knowledgeService;
@@ -64,8 +60,7 @@ public class AssistantController {
     public AssistantController(
             AssistantService assistantService,
             AgentProperties properties,
-            ModelSelectionService modelSelectionService,
-            SystemPromptService systemPromptService,
+            AgentRuntimeService agentRuntimeService,
             ChatHistoryService chatHistoryService,
             LocalToolRegistry localToolRegistry,
             KnowledgeService knowledgeService,
@@ -73,8 +68,7 @@ public class AssistantController {
     ) {
         this.assistantService = assistantService;
         this.properties = properties;
-        this.modelSelectionService = modelSelectionService;
-        this.systemPromptService = systemPromptService;
+        this.agentRuntimeService = agentRuntimeService;
         this.chatHistoryService = chatHistoryService;
         this.localToolRegistry = localToolRegistry;
         this.knowledgeService = knowledgeService;
@@ -82,71 +76,45 @@ public class AssistantController {
     }
 
     @GetMapping("/status")
-    public ApiResponse<AssistantStatusResponse> status() {
+    public ApiResponse<AssistantStatusResponse> status(@RequestParam long agentId) {
+        AgentRuntimeConfig agent = agentRuntimeService.get(agentId);
         boolean configured = "stub".equals(assistantService.provider()) || properties.isQwenConfigured();
         AssistantStatusResponse status = new AssistantStatusResponse(
                 assistantService.provider(),
-                modelSelectionService.currentModel(),
+                agent.modelName(),
                 configured
         );
         return ApiResponse.success(HttpStatus.OK, "查询成功", status);
     }
 
-    @GetMapping("/models")
-    public ApiResponse<ModelCatalogResponse> models(
-            @RequestParam(defaultValue = "false") boolean refresh
-    ) {
-        ModelCatalogResponse response = new ModelCatalogResponse(
-                modelSelectionService.currentModel(),
-                modelSelectionService.availableModels(refresh)
-        );
-        return ApiResponse.success(HttpStatus.OK, "查询成功", response);
-    }
-
-    @PutMapping("/model")
-    public ApiResponse<AssistantStatusResponse> selectModel(
-            @Valid @RequestBody SelectModelRequest request
-    ) {
-        String selectedModel = modelSelectionService.selectModel(request.model());
-        AssistantStatusResponse response = new AssistantStatusResponse(
-                assistantService.provider(),
-                selectedModel,
-                "stub".equals(assistantService.provider()) || properties.isQwenConfigured()
-        );
-        return ApiResponse.success(HttpStatus.OK, "模型已切换", response);
-    }
-
-    @GetMapping("/system-prompt")
-    public ApiResponse<SystemPromptSettings> systemPrompt() {
-        return ApiResponse.success(HttpStatus.OK, "查询成功", systemPromptService.getSettings());
-    }
-
-    @PutMapping("/system-prompt")
-    public ApiResponse<SystemPromptSettings> updateSystemPrompt(
-            @Valid @RequestBody UpdateSystemPromptRequest request
-    ) {
-        SystemPromptSettings settings = systemPromptService.updatePrompt(request.systemPrompt());
-        return ApiResponse.success(HttpStatus.OK, "系统提示词已保存", settings);
-    }
-
     @GetMapping("/sessions")
-    public ApiResponse<List<ConversationSummary>> sessions() {
-        return ApiResponse.success(HttpStatus.OK, "查询成功", chatHistoryService.listConversations());
+    public ApiResponse<List<ConversationSummary>> sessions(@RequestParam long agentId) {
+        agentRuntimeService.get(agentId);
+        return ApiResponse.success(HttpStatus.OK, "查询成功", chatHistoryService.listConversations(agentId));
     }
 
     @GetMapping("/tools")
-    public ApiResponse<List<ToolDefinitionDetails>> tools() {
+    public ApiResponse<List<ToolDefinitionDetails>> tools(@RequestParam long agentId) {
+        agentRuntimeService.get(agentId);
         return ApiResponse.success(HttpStatus.OK, "查询成功", localToolRegistry.definitions());
     }
 
-    @GetMapping("/sessions/{sessionId}/messages")
-    public ApiResponse<List<StoredChatMessage>> messages(@PathVariable String sessionId) {
-        return ApiResponse.success(HttpStatus.OK, "查询成功", chatHistoryService.getMessages(sessionId));
+    @GetMapping("/sessions/messages")
+    public ApiResponse<List<StoredChatMessage>> messages(
+            @RequestParam long agentId,
+            @RequestParam String sessionId
+    ) {
+        agentRuntimeService.get(agentId);
+        return ApiResponse.success(HttpStatus.OK, "查询成功", chatHistoryService.getMessages(agentId, sessionId));
     }
 
-    @DeleteMapping("/sessions/{sessionId}")
-    public ApiResponse<Void> deleteConversation(@PathVariable String sessionId) {
-        boolean deleted = chatHistoryService.deleteConversation(sessionId);
+    @DeleteMapping("/sessions")
+    public ApiResponse<Void> deleteConversation(
+            @RequestParam long agentId,
+            @RequestParam String sessionId
+    ) {
+        agentRuntimeService.get(agentId);
+        boolean deleted = chatHistoryService.deleteConversation(agentId, sessionId);
         return ApiResponse.success(
                 HttpStatus.OK,
                 deleted ? "会话已删除" : "会话不存在或已删除"
@@ -159,14 +127,17 @@ public class AssistantController {
             produces = MediaType.TEXT_EVENT_STREAM_VALUE + ";charset=UTF-8"
     )
     public Flux<ServerSentEvent<ChatStreamEvent>> sendMessage(
+            @RequestParam long agentId,
             @Valid @RequestBody AssistantMessageRequest request,
             HttpServletResponse response
     ) {
         long startedAtNanos = System.nanoTime();
-        String modelName = modelSelectionService.currentModel();
+        AgentRuntimeConfig agent = agentRuntimeService.requireActive(agentId);
+        String modelName = agent.modelName();
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-        chatHistoryService.startTurn(request.sessionId(), request.taskId(), request.message());
+        chatHistoryService.startTurn(agentId, request.sessionId(), request.taskId(), request.message());
         EvaluationTraceContext evaluationTrace = evaluationTraceService.start(
+                agentId,
                 request.sessionId(),
                 request.taskId(),
                 assistantService.provider(),
@@ -182,9 +153,10 @@ public class AssistantController {
 
         Flux<ServerSentEvent<ChatStreamEvent>> deltas = assistantService
                 .streamReply(
+                        agent,
                         request.sessionId(),
                         request.taskId(),
-                        chatHistoryService.getPromptMessages(request.sessionId()),
+                        chatHistoryService.getPromptMessages(agentId, request.sessionId()),
                         evaluationTrace
                 )
                 .doOnNext(replyEvent -> {
@@ -221,6 +193,7 @@ public class AssistantController {
                             thinkingSteps.steps()
                     );
                     long messageId = chatHistoryService.saveAssistantMessage(
+                            agentId,
                             request.sessionId(),
                             request.taskId(),
                             assistantContent.toString(),

@@ -37,6 +37,7 @@ public class AuditedToolCallback implements ToolCallback {
         String toolName = getToolDefinition().name();
         long startedAt = System.nanoTime();
         ToolExecutionDetails execution = toolExecutionService.start(
+                runContext.agentId(),
                 runContext.sessionId(),
                 runContext.taskId(),
                 toolName,

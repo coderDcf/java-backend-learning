@@ -1,43 +1,44 @@
 import { useState } from 'react'
 import { Button, Dropdown, Layout, Menu, Tooltip, Typography } from 'antd'
 import {
-  FileTextOutlined,
   DatabaseOutlined,
   ExperimentOutlined,
   LeftOutlined,
   MenuOutlined,
   MessageOutlined,
+  RobotOutlined,
   RightOutlined,
-  SettingOutlined,
   TableOutlined,
   ToolOutlined,
-  TrophyOutlined,
 } from '@ant-design/icons'
 import { ChatHome } from './components/ChatHome'
-import { ModelSettings } from './components/ModelSettings'
-import { PromptSettings } from './components/PromptSettings'
 import { ToolCatalog } from './components/ToolCatalog'
 import { KnowledgeBaseManager } from './components/KnowledgeBaseManager'
 import { DatabaseSchemaBrowser } from './components/DatabaseSchemaBrowser'
 import { EvaluationWorkbench } from './components/EvaluationWorkbench'
+import { AgentManagement } from './components/AgentManagement'
 
 const { Sider } = Layout
 const { Text } = Typography
 
-type PageKey = 'assistant' | 'knowledge' | 'database' | 'evaluation' | 'tools' | 'models' | 'prompt'
+type PageKey = 'assistant' | 'agents' | 'knowledge' | 'database' | 'evaluation' | 'tools'
 
 const PAGE_SUMMARIES: Record<PageKey, { title: string; description: string }> = {
   assistant: {
-    title: '峡谷助手',
-    description: '随时了解英雄、技能、分路与峡谷故事。',
+    title: 'Agent 对话',
+    description: '选择已启用的 Agent 并开始任务。',
+  },
+  agents: {
+    title: 'Agent 管理',
+    description: '创建并维护 Agent 的模型、提示词和运行状态。',
   },
   tools: {
-    title: '能力目录',
-    description: '查看模型当前可以调用的工具和参数。',
+    title: '工具管理',
+    description: '查看当前 Agent 可以调用的工具和参数。',
   },
   knowledge: {
-    title: '知识索引',
-    description: '管理文档、索引状态和语义检索结果。',
+    title: '知识库',
+    description: '管理 Agent 使用的文档、索引和检索结果。',
   },
   database: {
     title: '数据库结构',
@@ -45,15 +46,7 @@ const PAGE_SUMMARIES: Record<PageKey, { title: string; description: string }> = 
   },
   evaluation: {
     title: '对话评测',
-    description: '审查模型请求、知识检索、工具调用和原始响应。',
-  },
-  models: {
-    title: '模型路由',
-    description: '管理当前对话使用的文本模型。',
-  },
-  prompt: {
-    title: '助手行为',
-    description: '配置模型请求使用的系统提示词。',
+    description: '审查 Agent 的模型请求、工具调用和响应结果。',
   },
 }
 
@@ -87,8 +80,8 @@ export default function App() {
         theme="dark"
       >
         <div className="brand">
-          <span className="brand-mark"><TrophyOutlined /></span>
-          {navExpanded && <span className="brand-name">英雄联盟助手</span>}
+          <span className="brand-mark"><RobotOutlined /></span>
+          {navExpanded && <span className="brand-name">Agent 工作台</span>}
         </div>
 
         <Menu
@@ -101,7 +94,12 @@ export default function App() {
             {
               key: 'assistant',
               icon: <MessageOutlined />,
-              label: '智能对话',
+              label: '对话',
+            },
+            {
+              key: 'agents',
+              icon: <RobotOutlined />,
+              label: 'Agent 管理',
             },
             {
               key: 'knowledge',
@@ -109,9 +107,9 @@ export default function App() {
               label: '知识库',
             },
             {
-              key: 'database',
-              icon: <TableOutlined />,
-              label: '数据库结构',
+              key: 'tools',
+              icon: <ToolOutlined />,
+              label: '工具管理',
             },
             {
               key: 'evaluation',
@@ -119,19 +117,9 @@ export default function App() {
               label: '对话评测',
             },
             {
-              key: 'tools',
-              icon: <ToolOutlined />,
-              label: '工具目录',
-            },
-            {
-              key: 'models',
-              icon: <SettingOutlined />,
-              label: '模型设置',
-            },
-            {
-              key: 'prompt',
-              icon: <FileTextOutlined />,
-              label: '提示词设置',
+              key: 'database',
+              icon: <TableOutlined />,
+              label: '数据库结构',
             },
           ]}
         />
@@ -157,8 +145,8 @@ export default function App() {
       <Layout className="main-layout">
         <header className={`mobile-nav${showingAssistant ? ' mobile-nav-chat' : ''}`}>
           <div className="mobile-brand">
-            <span className="brand-mark"><TrophyOutlined /></span>
-            <Text strong>英雄联盟助手</Text>
+            <span className="brand-mark"><RobotOutlined /></span>
+            <Text strong>Agent 工作台</Text>
           </div>
           <Dropdown
             trigger={['click']}
@@ -166,13 +154,12 @@ export default function App() {
               selectedKeys: [activePage],
               onClick: ({ key }) => openPage(key as PageKey),
               items: [
-                { key: 'assistant', icon: <MessageOutlined />, label: '智能对话' },
+                { key: 'assistant', icon: <MessageOutlined />, label: '对话' },
+                { key: 'agents', icon: <RobotOutlined />, label: 'Agent 管理' },
                 { key: 'knowledge', icon: <DatabaseOutlined />, label: '知识库' },
-                { key: 'database', icon: <TableOutlined />, label: '数据库结构' },
+                { key: 'tools', icon: <ToolOutlined />, label: '工具管理' },
                 { key: 'evaluation', icon: <ExperimentOutlined />, label: '对话评测' },
-                { key: 'tools', icon: <ToolOutlined />, label: '工具目录' },
-                { key: 'models', icon: <SettingOutlined />, label: '模型设置' },
-                { key: 'prompt', icon: <FileTextOutlined />, label: '提示词设置' },
+                { key: 'database', icon: <TableOutlined />, label: '数据库结构' },
               ],
             }}
           >
@@ -185,9 +172,9 @@ export default function App() {
             <ChatHome />
           </div>
         )}
-        {visitedPages.has('models') && (
-          <div className={`page-view${activePage === 'models' ? '' : ' page-view-hidden'}`}>
-            <ModelSettings />
+        {visitedPages.has('agents') && (
+          <div className={`page-view${activePage === 'agents' ? '' : ' page-view-hidden'}`}>
+            <AgentManagement />
           </div>
         )}
         {visitedPages.has('tools') && (
@@ -208,11 +195,6 @@ export default function App() {
         {visitedPages.has('evaluation') && (
           <div className={`page-view${activePage === 'evaluation' ? '' : ' page-view-hidden'}`}>
             <EvaluationWorkbench />
-          </div>
-        )}
-        {visitedPages.has('prompt') && (
-          <div className={`page-view${activePage === 'prompt' ? '' : ' page-view-hidden'}`}>
-            <PromptSettings />
           </div>
         )}
       </Layout>

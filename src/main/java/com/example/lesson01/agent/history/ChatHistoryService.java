@@ -22,33 +22,36 @@ import java.util.stream.Collectors;
 
 @Service
 public class ChatHistoryService {
-    private static final String AGENT_SLUG = "java-learning-assistant";
     private static final int TITLE_LENGTH = 80;
     private static final int PROMPT_MESSAGE_LIMIT = 10;
+    private static final int SESSION_LOCK_COUNT = 64;
 
     private final JdbcTemplate jdbcTemplate;
     private final ObjectMapper objectMapper;
+    private final Object[] sessionLocks = new Object[SESSION_LOCK_COUNT];
 
     public ChatHistoryService(JdbcTemplate jdbcTemplate, ObjectMapper objectMapper) {
         this.jdbcTemplate = jdbcTemplate;
         this.objectMapper = objectMapper;
+        java.util.Arrays.setAll(sessionLocks, ignored -> new Object());
     }
 
     @Transactional
-    public synchronized void startTurn(String sessionId, String taskId, String userMessage) {
+    public void startTurn(long agentId, String sessionId, String taskId, String userMessage) {
+        synchronized (sessionLock(sessionId)) {
+            startTurnLocked(agentId, sessionId, taskId, userMessage);
+        }
+    }
+
+    private void startTurnLocked(long agentId, String sessionId, String taskId, String userMessage) {
         if (taskExists(taskId)) {
             throw new IllegalArgumentException("taskId 已存在: " + taskId);
         }
 
-        Long conversationId = findConversationId(sessionId);
+        Long conversationId = findConversationId(agentId, sessionId);
         if (conversationId == null) {
-            Long agentId = jdbcTemplate.queryForObject(
-                    "SELECT id FROM agent_config WHERE slug = ?",
-                    Long.class,
-                    AGENT_SLUG
-            );
-            if (agentId == null) {
-                throw new IllegalStateException("学习助手配置缺少有效 ID: " + AGENT_SLUG);
+            if (sessionExists(sessionId)) {
+                throw new IllegalArgumentException("会话不属于当前 Agent: " + sessionId);
             }
             jdbcTemplate.update(
                     "INSERT INTO conversation (agent_id, session_id, title) VALUES (?, ?, ?)",
@@ -56,7 +59,7 @@ public class ChatHistoryService {
                     sessionId,
                     createTitle(userMessage)
             );
-            conversationId = findConversationId(sessionId);
+            conversationId = findConversationId(agentId, sessionId);
             if (conversationId == null) {
                 throw new IllegalStateException("会话创建后无法读取: " + sessionId);
             }
@@ -72,30 +75,36 @@ public class ChatHistoryService {
         touchConversation(conversationId);
     }
 
+    private Object sessionLock(String sessionId) {
+        return sessionLocks[Math.floorMod(sessionId.hashCode(), SESSION_LOCK_COUNT)];
+    }
+
     @Transactional
-    public void saveAssistantMessage(String sessionId, String taskId, String content) {
-        saveAssistantMessage(sessionId, taskId, content, null);
+    public void saveAssistantMessage(long agentId, String sessionId, String taskId, String content) {
+        saveAssistantMessage(agentId, sessionId, taskId, content, null);
     }
 
     @Transactional
     public long saveAssistantMessage(
+            long agentId,
             String sessionId,
             String taskId,
             String content,
             TokenUsageDetails usage
     ) {
-        return saveAssistantMessage(sessionId, taskId, content, usage, null);
+        return saveAssistantMessage(agentId, sessionId, taskId, content, usage, null);
     }
 
     @Transactional
     public long saveAssistantMessage(
+            long agentId,
             String sessionId,
             String taskId,
             String content,
             TokenUsageDetails usage,
             ReasoningTraceDetails reasoning
     ) {
-        Long conversationId = findConversationId(sessionId);
+        Long conversationId = findConversationId(agentId, sessionId);
         if (conversationId == null) {
             throw new IllegalStateException("会话不存在: " + sessionId);
         }
@@ -139,13 +148,14 @@ public class ChatHistoryService {
         return key.longValue();
     }
 
-    public List<ConversationSummary> listConversations() {
+    public List<ConversationSummary> listConversations(long agentId) {
         return jdbcTemplate.query(
                 """
                 SELECT c.id, c.session_id, c.title, c.created_at, c.updated_at,
                        COUNT(m.id) AS message_count
                 FROM conversation c
                 LEFT JOIN chat_message m ON m.conversation_id = c.id
+                WHERE c.agent_id = ?
                 GROUP BY c.id, c.session_id, c.title, c.created_at, c.updated_at
                 ORDER BY c.updated_at DESC, c.id DESC
                 """,
@@ -159,14 +169,15 @@ public class ChatHistoryService {
                             toLocalDateTime(resultSet.getTimestamp("created_at")),
                             toLocalDateTime(resultSet.getTimestamp("updated_at"))
                     );
-                }
+                },
+                agentId
         );
     }
 
-    public List<StoredChatMessage> getMessages(String sessionId) {
-        Map<String, List<StoredToolExecution>> toolsByTaskId = getToolExecutions(sessionId).stream()
+    public List<StoredChatMessage> getMessages(long agentId, String sessionId) {
+        Map<String, List<StoredToolExecution>> toolsByTaskId = getToolExecutions(agentId, sessionId).stream()
                 .collect(Collectors.groupingBy(StoredToolExecution::taskId));
-        Map<Long, List<KnowledgeSearchResult>> citationsByMessageId = getCitations(sessionId).stream()
+        Map<Long, List<KnowledgeSearchResult>> citationsByMessageId = getCitations(agentId, sessionId).stream()
                 .collect(Collectors.groupingBy(
                         StoredCitation::messageId,
                         Collectors.mapping(StoredCitation::citation, Collectors.toList())
@@ -181,7 +192,7 @@ public class ChatHistoryService {
                        m.reasoning_citation_count, m.reasoning_tool_count
                 FROM chat_message m
                 JOIN conversation c ON c.id = m.conversation_id
-                WHERE c.session_id = ?
+                WHERE c.agent_id = ? AND c.session_id = ?
                 ORDER BY m.created_at, m.id
                 """,
                 (resultSet, rowNumber) -> new StoredChatMessage(
@@ -217,13 +228,14 @@ public class ChatHistoryService {
                                 )
                                 : null
                 ),
+                agentId,
                 sessionId
         );
     }
 
     @Transactional
-    public boolean deleteConversation(String sessionId) {
-        Long conversationId = findConversationId(sessionId);
+    public boolean deleteConversation(long agentId, String sessionId) {
+        Long conversationId = findConversationId(agentId, sessionId);
         if (conversationId == null) {
             return false;
         }
@@ -246,7 +258,7 @@ public class ChatHistoryService {
         ) == 1;
     }
 
-    private List<StoredToolExecution> getToolExecutions(String sessionId) {
+    private List<StoredToolExecution> getToolExecutions(long agentId, String sessionId) {
         return jdbcTemplate.query(
                 """
                 SELECT te.id, te.tool_name, te.source_type, te.status,
@@ -255,7 +267,7 @@ public class ChatHistoryService {
                 FROM tool_execution te
                 JOIN chat_message m ON m.id = te.message_id
                 JOIN conversation c ON c.id = te.conversation_id
-                WHERE c.session_id = ?
+                WHERE c.agent_id = ? AND c.session_id = ?
                 ORDER BY te.created_at, te.id
                 """,
                 (resultSet, rowNumber) -> new StoredToolExecution(
@@ -271,11 +283,12 @@ public class ChatHistoryService {
                         ),
                         resultSet.getString("task_id")
                 ),
+                agentId,
                 sessionId
         );
     }
 
-    private List<StoredCitation> getCitations(String sessionId) {
+    private List<StoredCitation> getCitations(long agentId, String sessionId) {
         return jdbcTemplate.query(
                 """
                 SELECT mc.message_id, mc.chunk_id, mc.document_id, mc.score, mc.excerpt,
@@ -285,7 +298,7 @@ public class ChatHistoryService {
                 JOIN conversation c ON c.id = m.conversation_id
                 JOIN knowledge_document kd ON kd.id = mc.document_id
                 JOIN knowledge_chunk kc ON kc.id = mc.chunk_id
-                WHERE c.session_id = ?
+                WHERE c.agent_id = ? AND c.session_id = ?
                 ORDER BY mc.message_id, mc.citation_order
                 """,
                 (resultSet, rowNumber) -> new StoredCitation(
@@ -300,17 +313,18 @@ public class ChatHistoryService {
                                 resultSet.getDouble("score")
                         )
                 ),
+                agentId,
                 sessionId
         );
     }
 
-    public List<ChatPromptMessage> getPromptMessages(String sessionId) {
+    public List<ChatPromptMessage> getPromptMessages(long agentId, String sessionId) {
         List<ChatPromptMessage> recentMessages = jdbcTemplate.query(
                 """
                 SELECT m.role, m.content
                 FROM chat_message m
                 JOIN conversation c ON c.id = m.conversation_id
-                WHERE c.session_id = ?
+                WHERE c.agent_id = ? AND c.session_id = ?
                 ORDER BY m.created_at DESC, m.id DESC
                 LIMIT ?
                 """,
@@ -318,6 +332,7 @@ public class ChatHistoryService {
                         resultSet.getString("role"),
                         resultSet.getString("content")
                 ),
+                agentId,
                 sessionId,
                 PROMPT_MESSAGE_LIMIT
         ).reversed();
@@ -327,13 +342,23 @@ public class ChatHistoryService {
                 .toList();
     }
 
-    private Long findConversationId(String sessionId) {
+    private Long findConversationId(long agentId, String sessionId) {
         List<Long> ids = jdbcTemplate.query(
-                "SELECT id FROM conversation WHERE session_id = ?",
+                "SELECT id FROM conversation WHERE agent_id = ? AND session_id = ?",
                 (resultSet, rowNumber) -> resultSet.getLong("id"),
+                agentId,
                 sessionId
         );
         return ids.isEmpty() ? null : ids.getFirst();
+    }
+
+    private boolean sessionExists(String sessionId) {
+        Integer count = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM conversation WHERE session_id = ?",
+                Integer.class,
+                sessionId
+        );
+        return count != null && count > 0;
     }
 
     private boolean taskExists(String taskId) {

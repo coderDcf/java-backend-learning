@@ -34,6 +34,7 @@ public class EvaluationTraceService {
     }
 
     public EvaluationTraceContext start(
+            long agentId,
             String sessionId,
             String taskId,
             String provider,
@@ -41,6 +42,7 @@ public class EvaluationTraceService {
             String userMessage
     ) {
         EvaluationTraceContext trace = new EvaluationTraceContext(
+                agentId,
                 sessionId,
                 taskId,
                 provider,
@@ -48,6 +50,7 @@ public class EvaluationTraceService {
                 userMessage
         );
         record(trace, "TURN_STARTED", "input", "收到用户问题", Map.of(
+                "agentId", agentId,
                 "sessionId", sessionId,
                 "taskId", taskId,
                 "provider", provider,
@@ -106,22 +109,24 @@ public class EvaluationTraceService {
         persist(trace, "FAILED", null, message, null);
     }
 
-    public List<RunSummary> listRuns(String query, String status) {
+    public List<RunSummary> listRuns(long agentId, String query, String status) {
         String normalizedQuery = query == null ? "" : query.strip().toLowerCase();
         String normalizedStatus = status == null ? "" : status.strip().toUpperCase();
         return jdbcTemplate.query(
                 """
-                SELECT id, session_id, task_id, status, provider, model_name,
+                SELECT id, agent_id, session_id, task_id, status, provider, model_name,
                        user_message, response_text, prompt_tokens, completion_tokens,
                        total_tokens, duration_ms, event_count, started_at, completed_at
                 FROM evaluation_run
-                WHERE (? = '' OR LOWER(session_id) LIKE ? OR LOWER(task_id) LIKE ?
+                WHERE agent_id = ?
+                  AND (? = '' OR LOWER(session_id) LIKE ? OR LOWER(task_id) LIKE ?
                        OR LOWER(user_message) LIKE ? OR LOWER(model_name) LIKE ?)
                   AND (? = '' OR status = ?)
                 ORDER BY started_at DESC, id DESC
                 """,
                 (resultSet, rowNumber) -> new RunSummary(
                         resultSet.getLong("id"),
+                        resultSet.getLong("agent_id"),
                         resultSet.getString("session_id"),
                         resultSet.getString("task_id"),
                         resultSet.getString("status"),
@@ -137,6 +142,7 @@ public class EvaluationTraceService {
                         toLocalDateTime(resultSet.getTimestamp("started_at")),
                         toLocalDateTime(resultSet.getTimestamp("completed_at"))
                 ),
+                agentId,
                 normalizedQuery,
                 like(normalizedQuery),
                 like(normalizedQuery),
@@ -147,18 +153,19 @@ public class EvaluationTraceService {
         );
     }
 
-    public RunDetails getRun(long runId) {
+    public RunDetails getRun(long agentId, long runId) {
         List<RunDetails> runs = jdbcTemplate.query(
                 """
-                SELECT id, session_id, task_id, status, provider, model_name,
+                SELECT id, agent_id, session_id, task_id, status, provider, model_name,
                        user_message, response_text, error_message,
                        prompt_tokens, completion_tokens, total_tokens,
                        duration_ms, event_count, started_at, completed_at
                 FROM evaluation_run
-                WHERE id = ?
+                WHERE agent_id = ? AND id = ?
                 """,
                 (resultSet, rowNumber) -> new RunDetails(
                         resultSet.getLong("id"),
+                        resultSet.getLong("agent_id"),
                         resultSet.getString("session_id"),
                         resultSet.getString("task_id"),
                         resultSet.getString("status"),
@@ -176,6 +183,7 @@ public class EvaluationTraceService {
                         toLocalDateTime(resultSet.getTimestamp("completed_at")),
                         listEvents(runId)
                 ),
+                agentId,
                 runId
         );
         if (runs.isEmpty()) {
@@ -201,29 +209,30 @@ public class EvaluationTraceService {
             PreparedStatement statement = connection.prepareStatement(
                     """
                     INSERT INTO evaluation_run (
-                        session_id, task_id, status, provider, model_name,
+                        agent_id, session_id, task_id, status, provider, model_name,
                         user_message, response_text, error_message,
                         prompt_tokens, completion_tokens, total_tokens,
                         duration_ms, event_count, started_at, completed_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     new String[]{"id"}
             );
-            statement.setString(1, trace.sessionId());
-            statement.setString(2, trace.taskId());
-            statement.setString(3, status);
-            statement.setString(4, trace.provider());
-            statement.setString(5, trace.model());
-            statement.setString(6, trace.userMessage());
-            statement.setString(7, responseText);
-            statement.setString(8, errorMessage);
-            setNullableInteger(statement, 9, usage == null ? null : usage.promptTokens());
-            setNullableInteger(statement, 10, usage == null ? null : usage.completionTokens());
-            setNullableInteger(statement, 11, usage == null ? null : usage.totalTokens());
-            statement.setLong(12, trace.elapsedMillis());
-            statement.setInt(13, events.size());
-            statement.setTimestamp(14, Timestamp.valueOf(trace.startedAt()));
-            statement.setTimestamp(15, Timestamp.valueOf(completedAt));
+            statement.setLong(1, trace.agentId());
+            statement.setString(2, trace.sessionId());
+            statement.setString(3, trace.taskId());
+            statement.setString(4, status);
+            statement.setString(5, trace.provider());
+            statement.setString(6, trace.model());
+            statement.setString(7, trace.userMessage());
+            statement.setString(8, responseText);
+            statement.setString(9, errorMessage);
+            setNullableInteger(statement, 10, usage == null ? null : usage.promptTokens());
+            setNullableInteger(statement, 11, usage == null ? null : usage.completionTokens());
+            setNullableInteger(statement, 12, usage == null ? null : usage.totalTokens());
+            statement.setLong(13, trace.elapsedMillis());
+            statement.setInt(14, events.size());
+            statement.setTimestamp(15, Timestamp.valueOf(trace.startedAt()));
+            statement.setTimestamp(16, Timestamp.valueOf(completedAt));
             return statement;
         }, keyHolder);
 

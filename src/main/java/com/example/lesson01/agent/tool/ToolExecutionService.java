@@ -18,8 +18,14 @@ public class ToolExecutionService {
         this.jdbcTemplate = jdbcTemplate;
     }
 
-    public ToolExecutionDetails start(String sessionId, String taskId, String toolName, String requestJson) {
-        ExecutionTarget target = findExecutionTarget(sessionId, taskId);
+    public ToolExecutionDetails start(
+            long agentId,
+            String sessionId,
+            String taskId,
+            String toolName,
+            String requestJson
+    ) {
+        ExecutionTarget target = findExecutionTarget(agentId, sessionId, taskId);
         LocalDateTime startedAt = LocalDateTime.now();
         KeyHolder keyHolder = new GeneratedKeyHolder();
         jdbcTemplate.update(connection -> {
@@ -70,18 +76,19 @@ public class ToolExecutionService {
         return execution.failed(message, durationMs);
     }
 
-    private ExecutionTarget findExecutionTarget(String sessionId, String taskId) {
+    private ExecutionTarget findExecutionTarget(long agentId, String sessionId, String taskId) {
         List<ExecutionTarget> targets = jdbcTemplate.query(
                 """
                 SELECT c.id AS conversation_id, m.id AS message_id
                 FROM conversation c
                 JOIN chat_message m ON m.conversation_id = c.id
-                WHERE c.session_id = ? AND m.task_id = ? AND m.role = 'USER'
+                WHERE c.agent_id = ? AND c.session_id = ? AND m.task_id = ? AND m.role = 'USER'
                 """,
                 (resultSet, rowNumber) -> new ExecutionTarget(
                         resultSet.getLong("conversation_id"),
                         resultSet.getLong("message_id")
                 ),
+                agentId,
                 sessionId,
                 taskId
         );

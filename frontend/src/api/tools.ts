@@ -1,3 +1,5 @@
+import { apiUrl } from './url'
+
 export interface ToolDefinitionDetails {
   name: string
   description: string
@@ -11,11 +13,11 @@ interface ApiResponse<T> {
   data: T
 }
 
-export async function getTools(): Promise<ToolDefinitionDetails[]> {
+export async function getTools(agentId: number): Promise<ToolDefinitionDetails[]> {
   let response: Response
 
   try {
-    response = await fetch('/api/assistant/tools')
+    response = await fetch(apiUrl('/api/agents/tools', { agentId }))
   } catch {
     throw new Error('无法连接后端服务，请确认 Spring Boot 已启动')
   }

@@ -2,6 +2,7 @@ import type { ToolExecutionDetails } from './toolExecution'
 import type { TokenUsageDetails } from './tokenUsage'
 import type { KnowledgeSearchResult } from './knowledge'
 import type { ReasoningTraceDetails } from './reasoning'
+import { apiUrl } from './url'
 
 export interface ConversationSummary {
   sessionId: string
@@ -47,18 +48,16 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return body.data
 }
 
-export function getConversations(): Promise<ConversationSummary[]> {
-  return request<ConversationSummary[]>('/api/assistant/sessions')
+export function getConversations(agentId: number): Promise<ConversationSummary[]> {
+  return request<ConversationSummary[]>(apiUrl('/api/agents/sessions', { agentId }))
 }
 
-export function getConversationMessages(sessionId: string): Promise<StoredChatMessage[]> {
-  return request<StoredChatMessage[]>(
-    `/api/assistant/sessions/${encodeURIComponent(sessionId)}/messages`,
-  )
+export function getConversationMessages(agentId: number, sessionId: string): Promise<StoredChatMessage[]> {
+  return request<StoredChatMessage[]>(apiUrl('/api/agents/sessions/messages', { agentId, sessionId }))
 }
 
-export async function deleteConversation(sessionId: string): Promise<void> {
-  await request<void>(`/api/assistant/sessions/${encodeURIComponent(sessionId)}`, {
+export async function deleteConversation(agentId: number, sessionId: string): Promise<void> {
+  await request<void>(apiUrl('/api/agents/sessions', { agentId, sessionId }), {
     method: 'DELETE',
   })
 }

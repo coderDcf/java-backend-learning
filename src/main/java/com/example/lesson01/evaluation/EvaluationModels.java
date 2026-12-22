@@ -9,6 +9,7 @@ public final class EvaluationModels {
 
     public record RunSummary(
             long id,
+            long agentId,
             String sessionId,
             String taskId,
             String status,
@@ -41,6 +42,7 @@ public final class EvaluationModels {
 
     public record RunDetails(
             long id,
+            long agentId,
             String sessionId,
             String taskId,
             String status,

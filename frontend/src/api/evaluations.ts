@@ -1,7 +1,10 @@
+import { apiUrl } from './url'
+
 export type EvaluationStatus = 'COMPLETED' | 'FAILED'
 
 export interface EvaluationRunSummary {
   id: number
+  agentId: number
   sessionId: string
   taskId: string
   status: EvaluationStatus
@@ -57,10 +60,10 @@ async function request<T>(url: string): Promise<T> {
   return body.data
 }
 
-export function getEvaluationRuns(): Promise<EvaluationRunSummary[]> {
-  return request<EvaluationRunSummary[]>('/api/evaluations/runs')
+export function getEvaluationRuns(agentId: number): Promise<EvaluationRunSummary[]> {
+  return request<EvaluationRunSummary[]>(apiUrl('/api/evaluations/runs', { agentId }))
 }
 
-export function getEvaluationRun(runId: number): Promise<EvaluationRunDetails> {
-  return request<EvaluationRunDetails>(`/api/evaluations/runs/${runId}`)
+export function getEvaluationRun(agentId: number, runId: number): Promise<EvaluationRunDetails> {
+  return request<EvaluationRunDetails>(apiUrl('/api/evaluations/runs', { agentId, runId }))
 }

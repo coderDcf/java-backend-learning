@@ -5,6 +5,7 @@ import org.springframework.ai.chat.model.ToolContext;
 import java.util.function.Consumer;
 
 public record ToolRunContext(
+        long agentId,
         String sessionId,
         String taskId,
         Consumer<ToolCallEvent> eventPublisher

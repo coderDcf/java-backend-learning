@@ -1,3 +1,5 @@
+import { apiUrl } from './url'
+
 export interface KnowledgeBaseSummary {
   id: number
   slug: string
@@ -71,21 +73,21 @@ export function createKnowledgeBase(name: string, description: string): Promise<
 }
 
 export function getKnowledgeDocuments(knowledgeBaseId: number): Promise<KnowledgeDocumentSummary[]> {
-  return request<KnowledgeDocumentSummary[]>(`/api/knowledge-bases/${knowledgeBaseId}/documents`)
+  return request<KnowledgeDocumentSummary[]>(apiUrl('/api/knowledge-bases/documents', { knowledgeBaseId }))
 }
 
 export function getKnowledgeDocumentContentUrl(
   knowledgeBaseId: number,
   documentId: number,
 ): string {
-  return `/api/knowledge-bases/${knowledgeBaseId}/documents/${documentId}/content`
+  return apiUrl('/api/knowledge-bases/documents/content', { knowledgeBaseId, documentId })
 }
 
 export function getKnowledgeDocumentPreviewTextUrl(
   knowledgeBaseId: number,
   documentId: number,
 ): string {
-  return `/api/knowledge-bases/${knowledgeBaseId}/documents/${documentId}/preview-text`
+  return apiUrl('/api/knowledge-bases/documents/preview-text', { knowledgeBaseId, documentId })
 }
 
 export function uploadKnowledgeDocument(
@@ -94,7 +96,7 @@ export function uploadKnowledgeDocument(
 ): Promise<KnowledgeDocumentSummary> {
   const formData = new FormData()
   formData.append('file', file)
-  return request<KnowledgeDocumentSummary>(`/api/knowledge-bases/${knowledgeBaseId}/documents`, {
+  return request<KnowledgeDocumentSummary>(apiUrl('/api/knowledge-bases/documents', { knowledgeBaseId }), {
     method: 'POST',
     body: formData,
   })
@@ -105,7 +107,7 @@ export function reindexKnowledgeDocument(
   documentId: number,
 ): Promise<KnowledgeDocumentSummary> {
   return request<KnowledgeDocumentSummary>(
-    `/api/knowledge-bases/${knowledgeBaseId}/documents/${documentId}/reindex`,
+    apiUrl('/api/knowledge-bases/documents/reindex', { knowledgeBaseId, documentId }),
     { method: 'POST' },
   )
 }
@@ -114,7 +116,7 @@ export function deleteKnowledgeDocument(
   knowledgeBaseId: number,
   documentId: number,
 ): Promise<void> {
-  return request<void>(`/api/knowledge-bases/${knowledgeBaseId}/documents/${documentId}`, {
+  return request<void>(apiUrl('/api/knowledge-bases/documents', { knowledgeBaseId, documentId }), {
     method: 'DELETE',
   })
 }
@@ -125,7 +127,7 @@ export function searchKnowledgeBase(
   topK = 8,
   similarityThreshold = 0.5,
 ): Promise<KnowledgeSearchResult[]> {
-  return request<KnowledgeSearchResult[]>(`/api/knowledge-bases/${knowledgeBaseId}/search`, {
+  return request<KnowledgeSearchResult[]>(apiUrl('/api/knowledge-bases/search', { knowledgeBaseId }), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ query, topK, similarityThreshold }),

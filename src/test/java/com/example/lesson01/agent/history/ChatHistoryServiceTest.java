@@ -25,15 +25,15 @@ class ChatHistoryServiceTest {
 
         for (int turn = 1; turn <= 5; turn++) {
             String taskId = "task-" + turn + "-" + uniqueId;
-            chatHistoryService.startTurn(sessionId, taskId, "user-" + turn);
-            chatHistoryService.saveAssistantMessage(sessionId, taskId, "assistant-" + turn);
+            chatHistoryService.startTurn(1L, sessionId, taskId, "user-" + turn);
+            chatHistoryService.saveAssistantMessage(1L, sessionId, taskId, "assistant-" + turn);
         }
 
-        chatHistoryService.startTurn(sessionId, "task-6-" + uniqueId, "user-6");
+        chatHistoryService.startTurn(1L, sessionId, "task-6-" + uniqueId, "user-6");
 
-        List<ChatPromptMessage> promptMessages = chatHistoryService.getPromptMessages(sessionId);
+        List<ChatPromptMessage> promptMessages = chatHistoryService.getPromptMessages(1L, sessionId);
 
-        assertThat(chatHistoryService.getMessages(sessionId)).hasSize(11);
+        assertThat(chatHistoryService.getMessages(1L, sessionId)).hasSize(11);
         assertThat(promptMessages)
                 .hasSize(9)
                 .extracting(ChatPromptMessage::role, ChatPromptMessage::content)
@@ -66,8 +66,9 @@ class ChatHistoryServiceTest {
                 List.of()
         );
 
-        chatHistoryService.startTurn(sessionId, taskId, "解释一下依赖注入");
+        chatHistoryService.startTurn(1L, sessionId, taskId, "解释一下依赖注入");
         chatHistoryService.saveAssistantMessage(
+                1L,
                 sessionId,
                 taskId,
                 "依赖注入是一种设计模式。",
@@ -75,7 +76,7 @@ class ChatHistoryServiceTest {
                 reasoning
         );
 
-        StoredChatMessage assistantMessage = chatHistoryService.getMessages(sessionId).getLast();
+        StoredChatMessage assistantMessage = chatHistoryService.getMessages(1L, sessionId).getLast();
         assertThat(assistantMessage.role()).isEqualTo("ASSISTANT");
         assertThat(assistantMessage.usage()).isEqualTo(usage);
         assertThat(assistantMessage.reasoning()).isEqualTo(reasoning);

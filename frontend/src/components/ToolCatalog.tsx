@@ -18,6 +18,7 @@ import {
 } from '@ant-design/icons'
 import { getTools, type ToolDefinitionDetails } from '../api/tools'
 import { getToolDisplayName } from '../utils/toolLabels'
+import { useAgentWorkspace } from '../contexts/AgentWorkspaceContext'
 
 const { Text, Title } = Typography
 
@@ -50,6 +51,7 @@ function sourceLabel(sourceType: string): string {
 }
 
 export function ToolCatalog() {
+  const { selectedAgent } = useAgentWorkspace()
   const [tools, setTools] = useState<ToolDefinitionDetails[]>([])
   const [selectedName, setSelectedName] = useState('')
   const [query, setQuery] = useState('')
@@ -58,10 +60,15 @@ export function ToolCatalog() {
   const [error, setError] = useState<string | null>(null)
 
   const loadTools = useCallback(async () => {
+    if (!selectedAgent) {
+      setTools([])
+      setLoading(false)
+      return
+    }
     setLoading(true)
     setError(null)
     try {
-      const nextTools = await getTools()
+      const nextTools = await getTools(selectedAgent.id)
       setTools(nextTools)
       setSelectedName((current) => (
         nextTools.some((tool) => tool.name === current) ? current : (nextTools[0]?.name ?? '')
@@ -71,7 +78,7 @@ export function ToolCatalog() {
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [selectedAgent])
 
   useEffect(() => {
     void loadTools()

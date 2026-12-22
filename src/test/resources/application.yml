@@ -18,7 +18,6 @@ spring:
 app:
   ai:
     provider: stub
-    model: qwen3.7-plus
     api-key:
   knowledge:
     enabled: false

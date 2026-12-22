@@ -1,8 +1,7 @@
 package com.example.lesson01.agent;
 
-import com.example.lesson01.agent.model.ModelSelectionService;
 import com.example.lesson01.agent.history.ChatPromptMessage;
-import com.example.lesson01.agent.prompt.SystemPromptService;
+import com.example.lesson01.agent.runtime.AgentRuntimeConfig;
 import com.example.lesson01.agent.tool.LocalToolRegistry;
 import com.example.lesson01.agent.tool.ToolCallEvent;
 import com.example.lesson01.agent.tool.ToolRunContext;
@@ -39,8 +38,6 @@ public class QwenAssistantService implements AssistantService {
 
     private final ChatClient chatClient;
     private final AgentProperties properties;
-    private final ModelSelectionService modelSelectionService;
-    private final SystemPromptService systemPromptService;
     private final LocalToolRegistry localToolRegistry;
     private final KnowledgeService knowledgeService;
     private final KnowledgeProperties knowledgeProperties;
@@ -49,8 +46,6 @@ public class QwenAssistantService implements AssistantService {
     public QwenAssistantService(
             ChatClient.Builder chatClientBuilder,
             AgentProperties properties,
-            ModelSelectionService modelSelectionService,
-            SystemPromptService systemPromptService,
             LocalToolRegistry localToolRegistry,
             KnowledgeService knowledgeService,
             KnowledgeProperties knowledgeProperties,
@@ -58,8 +53,6 @@ public class QwenAssistantService implements AssistantService {
     ) {
         this.chatClient = chatClientBuilder.build();
         this.properties = properties;
-        this.modelSelectionService = modelSelectionService;
-        this.systemPromptService = systemPromptService;
         this.localToolRegistry = localToolRegistry;
         this.knowledgeService = knowledgeService;
         this.knowledgeProperties = knowledgeProperties;
@@ -68,6 +61,7 @@ public class QwenAssistantService implements AssistantService {
 
     @Override
     public Flux<AssistantReplyEvent> streamReply(
+            AgentRuntimeConfig agent,
             String sessionId,
             String taskId,
             List<ChatPromptMessage> messages,
@@ -79,7 +73,7 @@ public class QwenAssistantService implements AssistantService {
 
         String query = latestUserMessage(messages);
         if (query.isBlank()) {
-            return streamModelReply(sessionId, taskId, messages, List.of(), trace);
+            return streamModelReply(agent, sessionId, taskId, messages, List.of(), trace);
         }
 
         KnowledgeTraceDetails started = KnowledgeTraceDetails.started("knowledge-1", query);
@@ -105,6 +99,7 @@ public class QwenAssistantService implements AssistantService {
                     return Flux.concat(
                             resultEvents,
                             streamModelReply(
+                                    agent,
                                     sessionId,
                                     taskId,
                                     messages,
@@ -117,6 +112,7 @@ public class QwenAssistantService implements AssistantService {
     }
 
     private Flux<AssistantReplyEvent> streamModelReply(
+            AgentRuntimeConfig agent,
             String sessionId,
             String taskId,
             List<ChatPromptMessage> messages,
@@ -124,8 +120,8 @@ public class QwenAssistantService implements AssistantService {
             EvaluationTraceContext trace
     ) {
         List<Message> promptMessages = buildPromptMessages(messages, citations);
-        String systemPrompt = systemPromptService.currentPrompt();
-        String model = modelSelectionService.currentModel();
+        String systemPrompt = agent.systemPrompt();
+        String model = agent.modelName();
         evaluationTraceService.record(
                 trace,
                 "MODEL_REQUEST",
@@ -136,6 +132,7 @@ public class QwenAssistantService implements AssistantService {
 
         Sinks.Many<AssistantReplyEvent> toolEvents = Sinks.many().replay().all();
         ToolRunContext toolRunContext = new ToolRunContext(
+                agent.id(),
                 sessionId,
                 taskId,
                 event -> toolEvents.tryEmitNext(toAssistantEvent(event))

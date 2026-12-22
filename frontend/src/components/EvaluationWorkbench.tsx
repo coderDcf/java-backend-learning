@@ -36,6 +36,7 @@ import {
   type EvaluationStatus,
   type EvaluationTraceEvent,
 } from '../api/evaluations'
+import { useAgentWorkspace } from '../contexts/AgentWorkspaceContext'
 
 const { Paragraph, Text, Title } = Typography
 type StatusFilter = 'ALL' | EvaluationStatus
@@ -100,6 +101,8 @@ function statusLabel(status: EvaluationStatus): string {
 
 export function EvaluationWorkbench() {
   const { message } = AntdApp.useApp()
+  const { selectedAgent, error: agentError } = useAgentWorkspace()
+  const selectedAgentId = selectedAgent?.id ?? null
   const [runs, setRuns] = useState<EvaluationRunSummary[]>([])
   const [selectedRunId, setSelectedRunId] = useState<number | null>(null)
   const [details, setDetails] = useState<EvaluationRunDetails | null>(null)
@@ -111,14 +114,24 @@ export function EvaluationWorkbench() {
   const [error, setError] = useState<string | null>(null)
   const [runsDrawerOpen, setRunsDrawerOpen] = useState(false)
   const [rawDrawerOpen, setRawDrawerOpen] = useState(false)
+  const runsRequestId = useRef(0)
   const detailRequestId = useRef(0)
   const detailRef = useRef<HTMLElement>(null)
 
   const loadRuns = useCallback(async () => {
+    const requestId = ++runsRequestId.current
+    if (selectedAgentId === null) {
+      setRuns([])
+      setSelectedRunId(null)
+      setDetails(null)
+      setLoadingRuns(false)
+      return
+    }
     setLoadingRuns(true)
     setError(null)
     try {
-      const nextRuns = await getEvaluationRuns()
+      const nextRuns = await getEvaluationRuns(selectedAgentId)
+      if (requestId !== runsRequestId.current) return
       setRuns(nextRuns)
       setSelectedRunId((current) => (
         current !== null && nextRuns.some((run) => run.id === current)
@@ -126,25 +139,40 @@ export function EvaluationWorkbench() {
           : (nextRuns[0]?.id ?? null)
       ))
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : '评测运行加载失败')
+      if (requestId === runsRequestId.current) {
+        setError(loadError instanceof Error ? loadError.message : '评测运行加载失败')
+      }
     } finally {
-      setLoadingRuns(false)
+      if (requestId === runsRequestId.current) setLoadingRuns(false)
     }
-  }, [])
+  }, [selectedAgentId])
+
+  useEffect(() => {
+    runsRequestId.current += 1
+    detailRequestId.current += 1
+    setRuns([])
+    setSelectedRunId(null)
+    setDetails(null)
+    setSelectedEventId(null)
+    setError(null)
+    setRunsDrawerOpen(false)
+    setRawDrawerOpen(false)
+  }, [selectedAgentId])
 
   useEffect(() => {
     void loadRuns()
   }, [loadRuns])
 
   useEffect(() => {
-    if (selectedRunId === null) {
+    const requestId = ++detailRequestId.current
+    if (selectedAgentId === null || selectedRunId === null) {
       setDetails(null)
       setSelectedEventId(null)
+      setLoadingDetails(false)
       return
     }
-    const requestId = ++detailRequestId.current
     setLoadingDetails(true)
-    void getEvaluationRun(selectedRunId)
+    void getEvaluationRun(selectedAgentId, selectedRunId)
       .then((nextDetails) => {
         if (requestId !== detailRequestId.current) return
         setDetails(nextDetails)
@@ -159,7 +187,7 @@ export function EvaluationWorkbench() {
       .finally(() => {
         if (requestId === detailRequestId.current) setLoadingDetails(false)
       })
-  }, [selectedRunId])
+  }, [selectedAgentId, selectedRunId])
 
   useEffect(() => {
     detailRef.current?.scrollTo({ top: 0 })
@@ -280,8 +308,15 @@ export function EvaluationWorkbench() {
   return (
     <main className="evaluation-workbench-page">
       <header className="evaluation-page-header">
-        <div><Title level={2}>对话评测</Title></div>
-        <Button icon={<ReloadOutlined spin={loadingRuns} />} disabled={loadingRuns} onClick={() => void loadRuns()}>
+        <div>
+          <Text type="secondary">{selectedAgent?.name ?? '未选择 Agent'}</Text>
+          <Title level={2}>对话评测</Title>
+        </div>
+        <Button
+          icon={<ReloadOutlined spin={loadingRuns} />}
+          disabled={loadingRuns || selectedAgentId === null}
+          onClick={() => void loadRuns()}
+        >
           刷新记录
         </Button>
       </header>
@@ -291,7 +326,7 @@ export function EvaluationWorkbench() {
           <span className="evaluation-summary-icon"><ExperimentOutlined /></span>
           <div>
             <Text strong>{runs.length} 次模型运行</Text>
-            <Text type="secondary">仅包含启用评测追踪后产生的新对话</Text>
+            <Text type="secondary">{selectedAgent?.name ?? '请先在智能对话中选择 Agent'}</Text>
           </div>
           <div className="evaluation-summary-metrics">
             <span><strong>{completedCount}</strong><small>完成</small></span>
@@ -300,13 +335,15 @@ export function EvaluationWorkbench() {
           </div>
         </div>
 
-        {error && (
+        {(error || agentError) && (
           <Alert
             className="evaluation-alert"
             type="error"
             showIcon
-            title={error}
-            action={<Button size="small" danger onClick={() => void loadRuns()}>重新加载</Button>}
+            title={error ?? agentError}
+            action={error
+              ? <Button size="small" danger onClick={() => void loadRuns()}>重新加载</Button>
+              : undefined}
           />
         )}
 

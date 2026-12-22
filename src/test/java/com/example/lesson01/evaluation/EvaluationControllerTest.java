@@ -5,6 +5,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
@@ -28,10 +29,13 @@ class EvaluationControllerTest {
     @Autowired
     private EvaluationTraceService evaluationTraceService;
 
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
     @Test
     void shouldPersistCompleteToolCallingTimeline() throws Exception {
         String taskId = "task-evaluation-0001";
-        MvcResult result = mockMvc.perform(post("/api/assistant/messages")
+        MvcResult result = mockMvc.perform(post("/api/agents/messages").param("agentId", "1")
                         .contentType(MediaType.APPLICATION_JSON)
                         .accept(MediaType.TEXT_EVENT_STREAM, MediaType.APPLICATION_JSON)
                         .content("""
@@ -49,18 +53,23 @@ class EvaluationControllerTest {
                 .andExpect(content().string(containsString("message.completed")));
 
         EvaluationModels.RunSummary run = evaluationTraceService
-                .listRuns(taskId, null)
+                .listRuns(1L, taskId, null)
                 .stream()
                 .findFirst()
                 .orElseThrow();
 
-        mockMvc.perform(get("/api/evaluations/runs").param("query", taskId))
+        mockMvc.perform(get("/api/evaluations/runs")
+                        .param("agentId", "1")
+                        .param("query", taskId))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].agentId").value(1))
                 .andExpect(jsonPath("$.data[0].taskId").value(taskId))
                 .andExpect(jsonPath("$.data[0].status").value("COMPLETED"))
                 .andExpect(jsonPath("$.data[0].eventCount", greaterThan(5)));
 
-        mockMvc.perform(get("/api/evaluations/runs/{runId}", run.id()))
+        mockMvc.perform(get("/api/evaluations/runs")
+                        .param("agentId", "1")
+                        .param("runId", String.valueOf(run.id())))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.responseText", containsString("召唤师峡谷")))
                 .andExpect(jsonPath("$.data.events[*].eventType", hasItems(
@@ -74,5 +83,57 @@ class EvaluationControllerTest {
                 .andExpect(jsonPath("$.data.events[*].payloadJson", hasItems(
                         containsString("get_league_of_legends_overview")
                 )));
+
+        long secondAgentId = insertAgent();
+        String isolatedTaskId = "task-evaluation-agent-0002";
+        EvaluationTraceContext isolatedTrace = evaluationTraceService.start(
+                secondAgentId,
+                "session-evaluation-agent-0002",
+                isolatedTaskId,
+                "stub",
+                "qwen3.7-max",
+                "验证评测 Agent 隔离"
+        );
+        evaluationTraceService.complete(isolatedTrace, "隔离评测回答", null);
+        EvaluationModels.RunSummary isolatedRun = evaluationTraceService
+                .listRuns(secondAgentId, isolatedTaskId, null)
+                .getFirst();
+
+        mockMvc.perform(get("/api/evaluations/runs")
+                        .param("agentId", "1")
+                        .param("query", isolatedTaskId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(0));
+
+        mockMvc.perform(get("/api/evaluations/runs")
+                        .param("agentId", "1")
+                        .param("runId", String.valueOf(isolatedRun.id())))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message", containsString("评测运行不存在")));
+
+        mockMvc.perform(get("/api/evaluations/runs")
+                        .param("agentId", String.valueOf(secondAgentId))
+                        .param("runId", String.valueOf(isolatedRun.id())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.agentId").value(secondAgentId))
+                .andExpect(jsonPath("$.data.taskId").value(isolatedTaskId));
+    }
+
+    private long insertAgent() {
+        jdbcTemplate.update(
+                """
+                INSERT INTO agent_config (slug, name, system_prompt, model_name, active)
+                VALUES (?, ?, ?, ?, TRUE)
+                """,
+                "evaluation-isolation-agent",
+                "评测隔离助手",
+                "你是评测隔离测试助手。",
+                "qwen3.7-max"
+        );
+        return jdbcTemplate.queryForObject(
+                "SELECT id FROM agent_config WHERE slug = ?",
+                Long.class,
+                "evaluation-isolation-agent"
+        );
     }
 }

@@ -1,6 +1,6 @@
 # 英雄联盟介绍助手
 
-基于 Spring Boot、Spring AI 和 React 的英雄联盟介绍 Agent，提供流式智能对话、模型切换与本地工具调用功能。
+基于 Spring Boot、Spring AI 和 React 的多 Agent 对话应用，提供流式智能对话、Agent 配置与本地工具调用功能。
 
 ## 技术栈
 
@@ -39,7 +39,7 @@ src/test/java/com/example/lesson01/
 
 frontend/src/
 ├── api/                               对话与模型 API
-└── components/                        对话和模型设置界面
+└── components/                        对话和 Agent 管理界面
 ```
 
 ## 本地运行
@@ -128,22 +128,30 @@ Flyway 会自动执行 `src/main/resources/db/migration` 中的迁移。未启�
 
 ## 接口
 
-- `GET /api/assistant/status`：查看当前模型 provider、模型名和配置状态。
-- `POST /api/assistant/messages`：发送消息，返回 `text/event-stream`。
-- `GET /api/assistant/models`：读取 Token Plan 可用的文本模型。
-- `PUT /api/assistant/model`：切换当前模型，选择会保存在数据库中并立即生效。
-- `GET /api/assistant/sessions`：读取历史会话列表。
-- `GET /api/assistant/sessions/{sessionId}/messages`：读取指定会话的消息。
-- `DELETE /api/assistant/sessions/{sessionId}`：物理删除会话、消息和关联工具执行记录。
+- `GET /api/agents`：读取 Agent 列表。
+- `POST /api/agents`：创建 Agent。
+- `GET /api/agents?agentId={agentId}`：读取 Agent 详情。
+- `PUT /api/agents?agentId={agentId}`：更新 Agent 基础配置。
+- `PATCH /api/agents/status?agentId={agentId}`：启用或停用 Agent。
+- `DELETE /api/agents?agentId={agentId}`：删除无关联数据的非默认 Agent。
+- `GET /api/assistant/models`：读取 Agent 编辑器可选择的文本模型目录。
+- `GET /api/agents/status?agentId={agentId}`：查看 Agent 的 provider、模型名和配置状态。
+- `POST /api/agents/messages?agentId={agentId}`：向指定 Agent 发送消息，返回 `text/event-stream`。
+- `GET /api/agents/sessions?agentId={agentId}`：读取指定 Agent 的历史会话列表。
+- `GET /api/agents/sessions/messages?agentId={agentId}&sessionId={sessionId}`：读取指定 Agent 的会话消息。
+- `DELETE /api/agents/sessions?agentId={agentId}&sessionId={sessionId}`：删除指定 Agent 的会话及关联记录。
+- `GET /api/agents/tools?agentId={agentId}`：读取指定 Agent 当前可用的工具。
+- `GET /api/evaluations/runs?agentId={agentId}`：读取指定 Agent 的评测运行。
+- `GET /api/evaluations/runs?agentId={agentId}&runId={runId}`：读取指定 Agent 的评测详情。
 - `GET /api/knowledge-bases`：读取知识库列表。
 - `POST /api/knowledge-bases`：创建知识库。
-- `GET /api/knowledge-bases/{id}/documents`：读取知识文档及处理状态。
-- `POST /api/knowledge-bases/{id}/documents`：上传文档并异步建立索引。
-- `GET /api/knowledge-bases/{id}/documents/{documentId}/content`：以内联方式预览原始文档。
-- `GET /api/knowledge-bases/{id}/documents/{documentId}/preview-text`：读取 DOCX 提取后的正文预览。
-- `POST /api/knowledge-bases/{id}/search`：测试语义检索。
-- `POST /api/knowledge-bases/{id}/documents/{documentId}/reindex`：重新索引文档。
-- `DELETE /api/knowledge-bases/{id}/documents/{documentId}`：删除文档和向量。
+- `GET /api/knowledge-bases/documents?knowledgeBaseId={id}`：读取知识文档及处理状态。
+- `POST /api/knowledge-bases/documents?knowledgeBaseId={id}`：上传文档并异步建立索引。
+- `GET /api/knowledge-bases/documents/content?knowledgeBaseId={id}&documentId={documentId}`：以内联方式预览原始文档。
+- `GET /api/knowledge-bases/documents/preview-text?knowledgeBaseId={id}&documentId={documentId}`：读取 DOCX 提取后的正文预览。
+- `POST /api/knowledge-bases/search?knowledgeBaseId={id}`：测试语义检索。
+- `POST /api/knowledge-bases/documents/reindex?knowledgeBaseId={id}&documentId={documentId}`：重新索引文档。
+- `DELETE /api/knowledge-bases/documents?knowledgeBaseId={id}&documentId={documentId}`：删除文档和向量。
 
 每次会话使用一个 `sessionId`，每轮用户问题与助手回答共享一个 `taskId`。新 ID 使用 22 位 Base64URL 编码的 128-bit 随机值，并由数据库唯一索引最终防重。对话首页会展示历史会话，选择后可加载原消息并携带完整上下文继续对话。
 

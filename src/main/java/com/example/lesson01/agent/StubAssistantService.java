@@ -1,6 +1,7 @@
 package com.example.lesson01.agent;
 
 import com.example.lesson01.agent.history.ChatPromptMessage;
+import com.example.lesson01.agent.runtime.AgentRuntimeConfig;
 import com.example.lesson01.agent.tool.LocalToolRegistry;
 import com.example.lesson01.agent.tool.ToolCallEvent;
 import com.example.lesson01.agent.tool.ToolRunContext;
@@ -38,6 +39,7 @@ public class StubAssistantService implements AssistantService {
 
     @Override
     public Flux<AssistantReplyEvent> streamReply(
+            AgentRuntimeConfig agent,
             String sessionId,
             String taskId,
             List<ChatPromptMessage> messages,
@@ -58,6 +60,7 @@ public class StubAssistantService implements AssistantService {
         String position = findPosition(message);
         if (position != null) {
             return traceReply(toolReply(
+                    agent.id(),
                     sessionId,
                     taskId,
                     "get_lol_position_guide",
@@ -70,6 +73,7 @@ public class StubAssistantService implements AssistantService {
         String phase = findPhase(message);
         if (phase != null) {
             return traceReply(toolReply(
+                    agent.id(),
                     sessionId,
                     taskId,
                     "get_lol_match_phase_guide",
@@ -81,6 +85,7 @@ public class StubAssistantService implements AssistantService {
         String term = findTerm(message);
         if (term != null) {
             return traceReply(toolReply(
+                    agent.id(),
                     sessionId,
                     taskId,
                     "explain_lol_term",
@@ -91,6 +96,7 @@ public class StubAssistantService implements AssistantService {
         }
         if (isGameOverviewQuestion(message)) {
             return traceReply(toolReply(
+                    agent.id(),
                     sessionId,
                     taskId,
                     "get_league_of_legends_overview",
@@ -113,6 +119,7 @@ public class StubAssistantService implements AssistantService {
     }
 
     private Flux<AssistantReplyEvent> toolReply(
+            long agentId,
             String sessionId,
             String taskId,
             String toolName,
@@ -122,6 +129,7 @@ public class StubAssistantService implements AssistantService {
         return Flux.defer(() -> {
             List<AssistantReplyEvent> events = new ArrayList<>();
             ToolRunContext runContext = new ToolRunContext(
+                    agentId,
                     sessionId,
                     taskId,
                     event -> events.add(toAssistantEvent(event))

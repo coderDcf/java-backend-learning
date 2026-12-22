@@ -5,6 +5,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
@@ -25,9 +26,12 @@ class AssistantControllerTest {
     @Autowired
     private MockMvc mockMvc;
 
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
     @Test
     void shouldReportStubProviderStatus() throws Exception {
-        mockMvc.perform(get("/api/assistant/status"))
+        mockMvc.perform(get("/api/agents/status").param("agentId", "1"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.data.provider").value("stub"))
@@ -35,8 +39,119 @@ class AssistantControllerTest {
     }
 
     @Test
+    void shouldListAvailableModelsForAgentEditor() throws Exception {
+        mockMvc.perform(get("/api/assistant/models"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data").isArray())
+                .andExpect(jsonPath("$.data[0].id").isString())
+                .andExpect(jsonPath("$.data[0].provider").isString())
+                .andExpect(jsonPath("$.data[0].profile").isString());
+    }
+
+    @Test
+    void shouldIsolateRuntimeConfigurationAndSessionsByAgent() throws Exception {
+        jdbcTemplate.update(
+                """
+                INSERT INTO agent_config (
+                    slug, name, description, system_prompt, model_name, active
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                "runtime-isolation-agent",
+                "运行时隔离助手",
+                "验证多 Agent 会话隔离",
+                "你是用于验证隔离性的测试助手。",
+                "qwen3.7-max",
+                true
+        );
+        long agentId = jdbcTemplate.queryForObject(
+                "SELECT id FROM agent_config WHERE slug = ?",
+                Long.class,
+                "runtime-isolation-agent"
+        );
+
+        mockMvc.perform(get("/api/agents/status").param("agentId", String.valueOf(agentId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.model").value("qwen3.7-max"));
+
+        MvcResult result = mockMvc.perform(post("/api/agents/messages")
+                        .param("agentId", String.valueOf(agentId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .accept(MediaType.TEXT_EVENT_STREAM, MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "sessionId": "session-agent-isolation-0001",
+                                  "taskId": "task-agent-isolation-0001",
+                                  "message": "验证 Agent 会话隔离"
+                                }
+                                """))
+                .andExpect(request().asyncStarted())
+                .andReturn();
+        mockMvc.perform(asyncDispatch(result)).andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/agents/sessions/messages")
+                        .param("agentId", String.valueOf(agentId))
+                        .param("sessionId", "session-agent-isolation-0001"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(2))
+                .andExpect(jsonPath("$.data[1].reasoning.model").value("qwen3.7-max"));
+
+        mockMvc.perform(get("/api/agents/sessions/messages")
+                        .param("agentId", "1")
+                        .param("sessionId", "session-agent-isolation-0001"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(0));
+
+        mockMvc.perform(delete("/api/agents/sessions")
+                        .param("agentId", "1")
+                        .param("sessionId", "session-agent-isolation-0001"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.message").value("会话不存在或已删除"));
+
+        mockMvc.perform(get("/api/agents/sessions/messages")
+                        .param("agentId", String.valueOf(agentId))
+                        .param("sessionId", "session-agent-isolation-0001"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(2));
+    }
+
+    @Test
+    void shouldRejectChatForInactiveAgent() throws Exception {
+        jdbcTemplate.update(
+                """
+                INSERT INTO agent_config (
+                    slug, name, system_prompt, model_name, active
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                "inactive-runtime-agent",
+                "停用助手",
+                "你是一个停用的测试助手。",
+                "qwen3.7-plus",
+                false
+        );
+        long agentId = jdbcTemplate.queryForObject(
+                "SELECT id FROM agent_config WHERE slug = ?",
+                Long.class,
+                "inactive-runtime-agent"
+        );
+
+        mockMvc.perform(post("/api/agents/messages")
+                        .param("agentId", String.valueOf(agentId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .accept(MediaType.TEXT_EVENT_STREAM, MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "sessionId": "session-inactive-agent-0001",
+                                  "taskId": "task-inactive-agent-0001",
+                                  "message": "这条消息不应执行"
+                                }
+                                """))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value("Agent 已停用，不能发起对话"));
+    }
+
+    @Test
     void shouldListRegisteredTools() throws Exception {
-        mockMvc.perform(get("/api/assistant/tools"))
+        mockMvc.perform(get("/api/agents/tools").param("agentId", "1"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.length()").value(4))
                 .andExpect(jsonPath("$.data[0].name").isString())
@@ -47,7 +162,7 @@ class AssistantControllerTest {
 
     @Test
     void shouldStreamAssistantReply() throws Exception {
-        MvcResult result = mockMvc.perform(post("/api/assistant/messages")
+        MvcResult result = mockMvc.perform(post("/api/agents/messages").param("agentId", "1")
                         .contentType(MediaType.APPLICATION_JSON)
                         .accept(MediaType.TEXT_EVENT_STREAM, MediaType.APPLICATION_JSON)
                         .content("""
@@ -70,7 +185,7 @@ class AssistantControllerTest {
                 .andExpect(content().string(containsString("session-test-0001")))
                 .andExpect(content().string(containsString("task-test-0001")));
 
-        MvcResult continuedResult = mockMvc.perform(post("/api/assistant/messages")
+        MvcResult continuedResult = mockMvc.perform(post("/api/agents/messages").param("agentId", "1")
                         .contentType(MediaType.APPLICATION_JSON)
                         .accept(MediaType.TEXT_EVENT_STREAM, MediaType.APPLICATION_JSON)
                         .content("""
@@ -87,7 +202,9 @@ class AssistantControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(content().string(containsString("task-test-0001-next")));
 
-        mockMvc.perform(get("/api/assistant/sessions/session-test-0001/messages"))
+        mockMvc.perform(get("/api/agents/sessions/messages")
+                        .param("agentId", "1")
+                        .param("sessionId", "session-test-0001"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.length()").value(4))
                 .andExpect(jsonPath("$.data[0].role").value("USER"))
@@ -105,7 +222,7 @@ class AssistantControllerTest {
                 .andExpect(jsonPath("$.data[3].taskId").value("task-test-0001-next"))
                 .andExpect(jsonPath("$.data[3].content").value("本地对话链路已经接通。你刚才的问题是：“请继续说明”。当前请求携带了 3 条会话消息。"));
 
-        mockMvc.perform(get("/api/assistant/sessions"))
+        mockMvc.perform(get("/api/agents/sessions").param("agentId", "1"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[0].sessionId").value("session-test-0001"))
                 .andExpect(jsonPath("$.data[0].messageCount").value(4));
@@ -113,7 +230,7 @@ class AssistantControllerTest {
 
     @Test
     void shouldRejectBlankMessage() throws Exception {
-        mockMvc.perform(post("/api/assistant/messages")
+        mockMvc.perform(post("/api/agents/messages").param("agentId", "1")
                         .contentType(MediaType.APPLICATION_JSON)
                         .accept(MediaType.TEXT_EVENT_STREAM, MediaType.APPLICATION_JSON)
                         .content("""
@@ -129,7 +246,7 @@ class AssistantControllerTest {
 
     @Test
     void shouldPhysicallyDeleteConversation() throws Exception {
-        MvcResult result = mockMvc.perform(post("/api/assistant/messages")
+        MvcResult result = mockMvc.perform(post("/api/agents/messages").param("agentId", "1")
                         .contentType(MediaType.APPLICATION_JSON)
                         .accept(MediaType.TEXT_EVENT_STREAM, MediaType.APPLICATION_JSON)
                         .content("""
@@ -143,19 +260,23 @@ class AssistantControllerTest {
                 .andReturn();
         mockMvc.perform(asyncDispatch(result)).andExpect(status().isOk());
 
-        mockMvc.perform(delete("/api/assistant/sessions/session-delete-0001"))
+        mockMvc.perform(delete("/api/agents/sessions")
+                        .param("agentId", "1")
+                        .param("sessionId", "session-delete-0001"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.message").value("会话已删除"));
 
-        mockMvc.perform(get("/api/assistant/sessions/session-delete-0001/messages"))
+        mockMvc.perform(get("/api/agents/sessions/messages")
+                        .param("agentId", "1")
+                        .param("sessionId", "session-delete-0001"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.length()").value(0));
     }
 
     @Test
     void shouldStreamLocalToolLifecycle() throws Exception {
-        MvcResult result = mockMvc.perform(post("/api/assistant/messages")
+        MvcResult result = mockMvc.perform(post("/api/agents/messages").param("agentId", "1")
                         .contentType(MediaType.APPLICATION_JSON)
                         .accept(MediaType.TEXT_EVENT_STREAM, MediaType.APPLICATION_JSON)
                         .content("""
@@ -180,7 +301,9 @@ class AssistantControllerTest {
                 .andExpect(content().string(containsString("召唤师峡谷")))
                 .andExpect(content().string(containsString("message.completed")));
 
-        mockMvc.perform(get("/api/assistant/sessions/session-tool-0001/messages"))
+        mockMvc.perform(get("/api/agents/sessions/messages")
+                        .param("agentId", "1")
+                        .param("sessionId", "session-tool-0001"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[1].role").value("ASSISTANT"))
                 .andExpect(jsonPath("$.data[1].tools.length()").value(1))
@@ -195,72 +318,4 @@ class AssistantControllerTest {
                 .andExpect(jsonPath("$.data[1].reasoning.toolCount").value(1));
     }
 
-    @Test
-    void shouldListStubModels() throws Exception {
-        mockMvc.perform(get("/api/assistant/models"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.currentModel").isString())
-                .andExpect(jsonPath("$.data.models").isArray())
-                .andExpect(jsonPath("$.data.models[0].id").isString());
-    }
-
-    @Test
-    void shouldSelectAvailableModel() throws Exception {
-        mockMvc.perform(put("/api/assistant/model")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "model": "qwen3.7-max"
-                                }
-                                """))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.message").value("模型已切换"))
-                .andExpect(jsonPath("$.data.model").value("qwen3.7-max"));
-    }
-
-    @Test
-    void shouldRejectUnavailableModel() throws Exception {
-        mockMvc.perform(put("/api/assistant/model")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "model": "wan2.7-image"
-                                }
-                                """))
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.message").value("当前 Token Plan 不支持模型: wan2.7-image"));
-    }
-
-    @Test
-    void shouldReadAndUpdateSystemPrompt() throws Exception {
-        mockMvc.perform(get("/api/assistant/system-prompt"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.systemPrompt").isNotEmpty())
-                .andExpect(jsonPath("$.data.updatedAt").isString());
-
-        mockMvc.perform(put("/api/assistant/system-prompt")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "systemPrompt": "你是一名专注于 Java 后端工程实践的学习助手。"
-                                }
-                                """))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.message").value("系统提示词已保存"))
-                .andExpect(jsonPath("$.data.systemPrompt")
-                        .value("你是一名专注于 Java 后端工程实践的学习助手。"));
-    }
-
-    @Test
-    void shouldRejectBlankSystemPrompt() throws Exception {
-        mockMvc.perform(put("/api/assistant/system-prompt")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {
-                                  "systemPrompt": " "
-                                }
-                                """))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message").value("系统提示词不能为空"));
-    }
 }

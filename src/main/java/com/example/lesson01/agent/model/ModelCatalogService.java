@@ -2,7 +2,6 @@ package com.example.lesson01.agent.model;
 
 import com.example.lesson01.agent.AgentProperties;
 import org.springframework.http.HttpHeaders;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 
@@ -12,11 +11,9 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicReference;
 
 @Service
-public class ModelSelectionService {
-    private static final String AGENT_SLUG = "java-learning-assistant";
+public class ModelCatalogService {
     private static final Duration CACHE_DURATION = Duration.ofMinutes(5);
     private static final Set<String> TEXT_MODEL_PREFIXES = Set.of("qwen-", "qwen3", "qwen4", "deepseek-", "glm-");
     private static final List<ModelOption> STUB_MODELS = List.of(
@@ -26,33 +23,21 @@ public class ModelSelectionService {
     );
 
     private final AgentProperties properties;
-    private final JdbcTemplate jdbcTemplate;
     private final RestClient restClient;
-    private final AtomicReference<String> currentModel;
     private volatile List<ModelOption> cachedModels = List.of();
     private volatile Instant cacheExpiresAt = Instant.EPOCH;
-    private volatile boolean persistedModelLoaded;
 
-    public ModelSelectionService(
+    public ModelCatalogService(
             AgentProperties properties,
-            JdbcTemplate jdbcTemplate,
             RestClient.Builder restClientBuilder,
             org.springframework.core.env.Environment environment
     ) {
         this.properties = properties;
-        this.jdbcTemplate = jdbcTemplate;
-        this.currentModel = new AtomicReference<>(properties.model());
-
         String baseUrl = environment.getRequiredProperty("spring.ai.openai.base-url");
         this.restClient = restClientBuilder
                 .defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + properties.apiKey())
                 .baseUrl(baseUrl)
                 .build();
-    }
-
-    public String currentModel() {
-        loadPersistedModel();
-        return currentModel.get();
     }
 
     public List<ModelOption> availableModels(boolean refresh) {
@@ -69,7 +54,6 @@ public class ModelSelectionService {
                 .uri("/v1/models")
                 .retrieve()
                 .body(TokenPlanModelsResponse.class);
-
         if (response == null || response.data() == null) {
             throw new IllegalStateException("Token Plan 未返回模型列表");
         }
@@ -82,7 +66,6 @@ public class ModelSelectionService {
                         .comparingInt((ModelOption model) -> providerOrder(model.provider()))
                         .thenComparing(ModelOption::id))
                 .toList();
-
         if (models.isEmpty()) {
             throw new IllegalStateException("Token Plan 中没有可用于对话的文本模型");
         }
@@ -90,40 +73,6 @@ public class ModelSelectionService {
         cachedModels = models;
         cacheExpiresAt = now.plus(CACHE_DURATION);
         return models;
-    }
-
-    public String selectModel(String modelId) {
-        String requestedModel = modelId == null ? "" : modelId.trim();
-        boolean available = availableModels(false).stream()
-                .anyMatch(model -> model.id().equals(requestedModel));
-        if (!available) {
-            throw new IllegalArgumentException("当前 Token Plan 不支持模型: " + requestedModel);
-        }
-
-        currentModel.set(requestedModel);
-        jdbcTemplate.update(
-                "UPDATE agent_config SET model_name = ?, updated_at = CURRENT_TIMESTAMP(6) WHERE slug = ?",
-                requestedModel,
-                AGENT_SLUG
-        );
-        persistedModelLoaded = true;
-        return requestedModel;
-    }
-
-    private synchronized void loadPersistedModel() {
-        if (persistedModelLoaded) {
-            return;
-        }
-
-        List<String> models = jdbcTemplate.query(
-                "SELECT model_name FROM agent_config WHERE slug = ?",
-                (resultSet, rowNumber) -> resultSet.getString("model_name"),
-                AGENT_SLUG
-        );
-        if (!models.isEmpty() && models.getFirst() != null && !models.getFirst().isBlank()) {
-            currentModel.set(models.getFirst());
-        }
-        persistedModelLoaded = true;
     }
 
     private boolean isTextModel(String modelId) {

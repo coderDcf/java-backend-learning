@@ -12,11 +12,11 @@ import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestPart;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -45,9 +45,9 @@ public class KnowledgeController {
         return ApiResponse.success(HttpStatus.CREATED, "知识库已创建", knowledgeService.createBase(request));
     }
 
-    @GetMapping("/{knowledgeBaseId}/documents")
+    @GetMapping("/documents")
     public ApiResponse<List<KnowledgeDocumentSummary>> listDocuments(
-            @PathVariable long knowledgeBaseId
+            @RequestParam long knowledgeBaseId
     ) {
         return ApiResponse.success(
                 HttpStatus.OK,
@@ -57,11 +57,11 @@ public class KnowledgeController {
     }
 
     @PostMapping(
-            value = "/{knowledgeBaseId}/documents",
+            value = "/documents",
             consumes = MediaType.MULTIPART_FORM_DATA_VALUE
     )
     public ApiResponse<KnowledgeDocumentSummary> upload(
-            @PathVariable long knowledgeBaseId,
+            @RequestParam long knowledgeBaseId,
             @RequestPart("file") MultipartFile file
     ) {
         return ApiResponse.success(
@@ -71,10 +71,10 @@ public class KnowledgeController {
         );
     }
 
-    @GetMapping("/{knowledgeBaseId}/documents/{documentId}/content")
+    @GetMapping("/documents/content")
     public ResponseEntity<Resource> content(
-            @PathVariable long knowledgeBaseId,
-            @PathVariable long documentId
+            @RequestParam long knowledgeBaseId,
+            @RequestParam long documentId
     ) {
         KnowledgeDocument document = knowledgeService.getDocumentFile(knowledgeBaseId, documentId);
         FileSystemResource resource = new FileSystemResource(document.storagePath());
@@ -91,12 +91,12 @@ public class KnowledgeController {
     }
 
     @GetMapping(
-            value = "/{knowledgeBaseId}/documents/{documentId}/preview-text",
+            value = "/documents/preview-text",
             produces = MediaType.TEXT_PLAIN_VALUE
     )
     public ResponseEntity<String> previewText(
-            @PathVariable long knowledgeBaseId,
-            @PathVariable long documentId
+            @RequestParam long knowledgeBaseId,
+            @RequestParam long documentId
     ) {
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
@@ -104,10 +104,10 @@ public class KnowledgeController {
                 .body(knowledgeService.getDocumentPreviewText(knowledgeBaseId, documentId));
     }
 
-    @PostMapping("/{knowledgeBaseId}/documents/{documentId}/reindex")
+    @PostMapping("/documents/reindex")
     public ApiResponse<KnowledgeDocumentSummary> reindex(
-            @PathVariable long knowledgeBaseId,
-            @PathVariable long documentId
+            @RequestParam long knowledgeBaseId,
+            @RequestParam long documentId
     ) {
         return ApiResponse.success(
                 HttpStatus.ACCEPTED,
@@ -116,18 +116,18 @@ public class KnowledgeController {
         );
     }
 
-    @DeleteMapping("/{knowledgeBaseId}/documents/{documentId}")
+    @DeleteMapping("/documents")
     public ApiResponse<Void> deleteDocument(
-            @PathVariable long knowledgeBaseId,
-            @PathVariable long documentId
+            @RequestParam long knowledgeBaseId,
+            @RequestParam long documentId
     ) {
         knowledgeService.deleteDocument(knowledgeBaseId, documentId);
         return ApiResponse.success(HttpStatus.OK, "文档已删除");
     }
 
-    @PostMapping("/{knowledgeBaseId}/search")
+    @PostMapping("/search")
     public ApiResponse<List<KnowledgeSearchResult>> search(
-            @PathVariable long knowledgeBaseId,
+            @RequestParam long knowledgeBaseId,
             @Valid @RequestBody KnowledgeSearchRequest request
     ) {
         return ApiResponse.success(

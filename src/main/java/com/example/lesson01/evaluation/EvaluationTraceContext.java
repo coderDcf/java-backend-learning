@@ -7,6 +7,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public final class EvaluationTraceContext {
+    private final long agentId;
     private final String sessionId;
     private final String taskId;
     private final String provider;
@@ -19,12 +20,14 @@ public final class EvaluationTraceContext {
     private final List<EventDraft> events = new CopyOnWriteArrayList<>();
 
     EvaluationTraceContext(
+            long agentId,
             String sessionId,
             String taskId,
             String provider,
             String model,
             String userMessage
     ) {
+        this.agentId = agentId;
         this.sessionId = sessionId;
         this.taskId = taskId;
         this.provider = provider;
@@ -66,6 +69,10 @@ public final class EvaluationTraceContext {
 
     String sessionId() {
         return sessionId;
+    }
+
+    long agentId() {
+        return agentId;
     }
 
     String taskId() {

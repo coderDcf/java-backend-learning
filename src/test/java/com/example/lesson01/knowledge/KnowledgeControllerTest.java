@@ -61,7 +61,7 @@ class KnowledgeControllerTest {
 
     @Test
     void shouldReturnEmptySearchWhenRagIsDisabledInTests() throws Exception {
-        mockMvc.perform(post("/api/knowledge-bases/1/search")
+        mockMvc.perform(post("/api/knowledge-bases/search").param("knowledgeBaseId", "1")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -75,7 +75,7 @@ class KnowledgeControllerTest {
 
     @Test
     void shouldRejectBlankSearchQuery() throws Exception {
-        mockMvc.perform(post("/api/knowledge-bases/1/search")
+        mockMvc.perform(post("/api/knowledge-bases/search").param("knowledgeBaseId", "1")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -100,7 +100,9 @@ class KnowledgeControllerTest {
         );
 
         try {
-            mockMvc.perform(get("/api/knowledge-bases/1/documents/{documentId}/content", documentId))
+            mockMvc.perform(get("/api/knowledge-bases/documents/content")
+                            .param("knowledgeBaseId", "1")
+                            .param("documentId", String.valueOf(documentId)))
                     .andExpect(status().isOk())
                     .andExpect(header().string("Content-Disposition", containsString("inline")))
                     .andExpect(content().contentTypeCompatibleWith(new MediaType("text", "markdown")))
@@ -141,10 +143,9 @@ class KnowledgeControllerTest {
                 candidate.sizeBytes()
         );
         try {
-            mockMvc.perform(get(
-                            "/api/knowledge-bases/1/documents/{documentId}/preview-text",
-                            documentId
-                    ))
+            mockMvc.perform(get("/api/knowledge-bases/documents/preview-text")
+                            .param("knowledgeBaseId", "1")
+                            .param("documentId", String.valueOf(documentId)))
                     .andExpect(status().isOk())
                     .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_PLAIN))
                     .andExpect(content().string(containsString("Gank 表示抓人")));

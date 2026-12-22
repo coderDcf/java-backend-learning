@@ -1,3 +1,5 @@
+import { apiUrl } from './url'
+
 export interface DatabaseCatalogSummary {
   catalog: string | null
   schema: string | null
@@ -80,28 +82,26 @@ async function request<T>(url: string): Promise<T> {
   return body.data
 }
 
-function namespaceQuery(namespace: DatabaseCatalogSummary): URLSearchParams {
-  const query = new URLSearchParams()
-  if (namespace.catalog !== null) query.set('catalog', namespace.catalog)
-  if (namespace.schema !== null) query.set('schema', namespace.schema)
-  return query
-}
-
 export function getDatabaseCatalogs(includeSystem = false): Promise<DatabaseCatalogSummary[]> {
-  return request<DatabaseCatalogSummary[]>(`/api/database/catalogs?includeSystem=${includeSystem}`)
+  return request<DatabaseCatalogSummary[]>(apiUrl('/api/database/catalogs', { includeSystem }))
 }
 
 export function getDatabaseTables(
   namespace: DatabaseCatalogSummary,
 ): Promise<DatabaseTableSummary[]> {
-  return request<DatabaseTableSummary[]>(`/api/database/tables?${namespaceQuery(namespace)}`)
+  return request<DatabaseTableSummary[]>(apiUrl('/api/database/tables', {
+    catalog: namespace.catalog,
+    schema: namespace.schema,
+  }))
 }
 
 export function getDatabaseTable(
   namespace: DatabaseCatalogSummary,
   tableName: string,
 ): Promise<DatabaseTableDetails> {
-  const query = namespaceQuery(namespace)
-  query.set('name', tableName)
-  return request<DatabaseTableDetails>(`/api/database/table?${query}`)
+  return request<DatabaseTableDetails>(apiUrl('/api/database/table', {
+    catalog: namespace.catalog,
+    schema: namespace.schema,
+    name: tableName,
+  }))
 }

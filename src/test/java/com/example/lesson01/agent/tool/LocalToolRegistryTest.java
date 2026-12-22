@@ -56,10 +56,10 @@ class LocalToolRegistryTest {
         String uniqueId = UUID.randomUUID().toString();
         String sessionId = "session-" + uniqueId;
         String taskId = "task-" + uniqueId;
-        chatHistoryService.startTurn(sessionId, taskId, "英雄联盟怎么玩？");
+        chatHistoryService.startTurn(1L, sessionId, taskId, "英雄联盟怎么玩？");
 
         List<ToolCallEvent> events = new ArrayList<>();
-        ToolRunContext runContext = new ToolRunContext(sessionId, taskId, events::add);
+        ToolRunContext runContext = new ToolRunContext(1L, sessionId, taskId, events::add);
         ToolCallback callback = localToolRegistry.callbacks().stream()
                 .filter(tool -> "get_league_of_legends_overview".equals(tool.getToolDefinition().name()))
                 .findFirst()
@@ -103,7 +103,7 @@ class LocalToolRegistryTest {
         assertThat(auditRecord.get("response_json").toString()).contains("召唤师峡谷");
         assertThat(((Number) auditRecord.get("duration_ms")).longValue()).isNotNegative();
 
-        assertThat(chatHistoryService.deleteConversation(sessionId)).isTrue();
+        assertThat(chatHistoryService.deleteConversation(1L, sessionId)).isTrue();
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM conversation WHERE session_id = ?",
                 Integer.class,
