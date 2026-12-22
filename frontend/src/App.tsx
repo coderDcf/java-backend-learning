@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Button, Dropdown, Layout, Menu, Tooltip, Typography } from 'antd'
 import {
+  BookOutlined,
   DatabaseOutlined,
   ExperimentOutlined,
   LeftOutlined,
@@ -17,11 +18,12 @@ import { KnowledgeBaseManager } from './components/KnowledgeBaseManager'
 import { DatabaseSchemaBrowser } from './components/DatabaseSchemaBrowser'
 import { EvaluationWorkbench } from './components/EvaluationWorkbench'
 import { AgentManagement } from './components/AgentManagement'
+import { SkillManagement } from './components/SkillManagement'
 
 const { Sider } = Layout
 const { Text } = Typography
 
-type PageKey = 'assistant' | 'agents' | 'knowledge' | 'database' | 'evaluation' | 'tools'
+type PageKey = 'assistant' | 'agents' | 'skills' | 'knowledge' | 'database' | 'evaluation' | 'tools'
 
 const PAGE_SUMMARIES: Record<PageKey, { title: string; description: string }> = {
   assistant: {
@@ -31,6 +33,10 @@ const PAGE_SUMMARIES: Record<PageKey, { title: string; description: string }> = 
   agents: {
     title: 'Agent 管理',
     description: '创建并维护 Agent 的模型、提示词和运行状态。',
+  },
+  skills: {
+    title: 'Skill 管理',
+    description: '维护可复用的任务指令，并绑定到 Agent。',
   },
   tools: {
     title: '工具管理',
@@ -102,6 +108,11 @@ export default function App() {
               label: 'Agent 管理',
             },
             {
+              key: 'skills',
+              icon: <BookOutlined />,
+              label: 'Skill 管理',
+            },
+            {
               key: 'knowledge',
               icon: <DatabaseOutlined />,
               label: '知识库',
@@ -156,6 +167,7 @@ export default function App() {
               items: [
                 { key: 'assistant', icon: <MessageOutlined />, label: '对话' },
                 { key: 'agents', icon: <RobotOutlined />, label: 'Agent 管理' },
+                { key: 'skills', icon: <BookOutlined />, label: 'Skill 管理' },
                 { key: 'knowledge', icon: <DatabaseOutlined />, label: '知识库' },
                 { key: 'tools', icon: <ToolOutlined />, label: '工具管理' },
                 { key: 'evaluation', icon: <ExperimentOutlined />, label: '对话评测' },
@@ -175,6 +187,11 @@ export default function App() {
         {visitedPages.has('agents') && (
           <div className={`page-view${activePage === 'agents' ? '' : ' page-view-hidden'}`}>
             <AgentManagement />
+          </div>
+        )}
+        {visitedPages.has('skills') && (
+          <div className={`page-view${activePage === 'skills' ? '' : ' page-view-hidden'}`}>
+            <SkillManagement />
           </div>
         )}
         {visitedPages.has('tools') && (

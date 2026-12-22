@@ -25,6 +25,7 @@ import {
   ReloadOutlined,
   RobotOutlined,
   SearchOutlined,
+  StopOutlined,
   ToolOutlined,
   WarningOutlined,
 } from '@ant-design/icons'
@@ -66,6 +67,7 @@ function prettyJson(value: string): string {
 }
 
 function eventTone(eventType: string): string {
+  if (eventType === 'TURN_CANCELLED') return 'cancelled'
   if (eventType.includes('FAILED') || eventType === 'ERROR') return 'error'
   if (eventType.startsWith('KNOWLEDGE')) return 'knowledge'
   if (eventType.startsWith('TOOL')) return 'tool'
@@ -75,6 +77,7 @@ function eventTone(eventType: string): string {
 }
 
 function eventIcon(eventType: string): ReactNode {
+  if (eventType === 'TURN_CANCELLED') return <StopOutlined />
   if (eventType.includes('FAILED') || eventType === 'ERROR') return <WarningOutlined />
   if (eventType.startsWith('KNOWLEDGE')) return <DatabaseOutlined />
   if (eventType.startsWith('TOOL')) return <ToolOutlined />
@@ -96,7 +99,15 @@ function stageLabel(stage: string): string {
 }
 
 function statusLabel(status: EvaluationStatus): string {
-  return status === 'COMPLETED' ? '已完成' : '失败'
+  if (status === 'COMPLETED') return '已完成'
+  if (status === 'CANCELLED') return '已终止'
+  return '失败'
+}
+
+function statusColor(status: EvaluationStatus): string {
+  if (status === 'COMPLETED') return 'green'
+  if (status === 'CANCELLED') return 'default'
+  return 'red'
 }
 
 export function EvaluationWorkbench() {
@@ -215,7 +226,8 @@ export function EvaluationWorkbench() {
     ?? details?.events[0]
     ?? null
   const completedCount = runs.filter((run) => run.status === 'COMPLETED').length
-  const failedCount = runs.length - completedCount
+  const cancelledCount = runs.filter((run) => run.status === 'CANCELLED').length
+  const failedCount = runs.filter((run) => run.status === 'FAILED').length
   const averageDuration = runs.length === 0
     ? 0
     : Math.round(runs.reduce((sum, run) => sum + run.durationMs, 0) / runs.length)
@@ -331,6 +343,7 @@ export function EvaluationWorkbench() {
           <div className="evaluation-summary-metrics">
             <span><strong>{completedCount}</strong><small>完成</small></span>
             <span><strong>{failedCount}</strong><small>失败</small></span>
+            <span><strong>{cancelledCount}</strong><small>终止</small></span>
             <span><strong>{formatDuration(averageDuration)}</strong><small>平均耗时</small></span>
           </div>
         </div>
@@ -362,6 +375,7 @@ export function EvaluationWorkbench() {
               { value: 'ALL', label: '全部' },
               { value: 'COMPLETED', label: '已完成' },
               { value: 'FAILED', label: '失败' },
+              { value: 'CANCELLED', label: '已终止' },
             ]}
             onChange={setStatusFilter}
           />
@@ -383,7 +397,7 @@ export function EvaluationWorkbench() {
                 <header className="evaluation-detail-header">
                   <div>
                     <div className="evaluation-detail-status">
-                      <Tag color={details.status === 'COMPLETED' ? 'green' : 'red'}>{statusLabel(details.status)}</Tag>
+                      <Tag color={statusColor(details.status)}>{statusLabel(details.status)}</Tag>
                       <Text code>{details.provider}</Text>
                     </div>
                     <Title level={3}>{details.model}</Title>

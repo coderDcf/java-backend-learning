@@ -14,7 +14,7 @@ import java.util.Optional;
 public class AgentRepository {
     private static final String SELECT_COLUMNS = """
             id, slug, name, description, system_prompt, model_name,
-            active, created_at, updated_at
+            rag_context_token_budget, active, created_at, updated_at
             """;
 
     private final JdbcTemplate jdbcTemplate;
@@ -27,7 +27,7 @@ public class AgentRepository {
         return jdbcTemplate.query(
                 "SELECT " + SELECT_COLUMNS + " FROM agent_config ORDER BY active DESC, updated_at DESC, id DESC",
                 this::mapAgent
-        );
+        ).stream().map(this::withBindings).toList();
     }
 
     public Optional<AgentDetails> findById(long id) {
@@ -35,7 +35,7 @@ public class AgentRepository {
                 "SELECT " + SELECT_COLUMNS + " FROM agent_config WHERE id = ?",
                 this::mapAgent,
                 id
-        ).stream().findFirst();
+        ).stream().findFirst().map(this::withBindings);
     }
 
     public boolean slugExists(String slug, Long excludedId) {
@@ -54,6 +54,7 @@ public class AgentRepository {
             String description,
             String systemPrompt,
             String modelName,
+            int ragContextTokenBudget,
             boolean active
     ) {
         KeyHolder keyHolder = new GeneratedKeyHolder();
@@ -61,8 +62,9 @@ public class AgentRepository {
             var statement = connection.prepareStatement(
                     """
                     INSERT INTO agent_config (
-                        slug, name, description, system_prompt, model_name, active
-                    ) VALUES (?, ?, ?, ?, ?, ?)
+                        slug, name, description, system_prompt, model_name,
+                        rag_context_token_budget, active
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
                     """,
                     new String[]{"id"}
             );
@@ -71,7 +73,8 @@ public class AgentRepository {
             statement.setString(3, description);
             statement.setString(4, systemPrompt);
             statement.setString(5, modelName);
-            statement.setBoolean(6, active);
+            statement.setInt(6, ragContextTokenBudget);
+            statement.setBoolean(7, active);
             return statement;
         }, keyHolder);
         Number key = keyHolder.getKey();
@@ -88,13 +91,15 @@ public class AgentRepository {
             String description,
             String systemPrompt,
             String modelName,
+            int ragContextTokenBudget,
             boolean active
     ) {
         return jdbcTemplate.update(
                 """
                 UPDATE agent_config
                 SET slug = ?, name = ?, description = ?, system_prompt = ?,
-                    model_name = ?, active = ?, updated_at = CURRENT_TIMESTAMP(6)
+                    model_name = ?, rag_context_token_budget = ?, active = ?,
+                    updated_at = CURRENT_TIMESTAMP(6)
                 WHERE id = ?
                 """,
                 slug,
@@ -102,6 +107,7 @@ public class AgentRepository {
                 description,
                 systemPrompt,
                 modelName,
+                ragContextTokenBudget,
                 active,
                 id
         );
@@ -115,6 +121,47 @@ public class AgentRepository {
         );
     }
 
+    public void replaceBindings(
+            long agentId,
+            List<Long> knowledgeBaseIds,
+            List<String> toolNames,
+            List<Long> skillIds
+    ) {
+        jdbcTemplate.update("DELETE FROM agent_knowledge_base WHERE agent_id = ?", agentId);
+        for (Long knowledgeBaseId : knowledgeBaseIds) {
+            jdbcTemplate.update(
+                    "INSERT INTO agent_knowledge_base (agent_id, knowledge_base_id) VALUES (?, ?)",
+                    agentId,
+                    knowledgeBaseId
+            );
+        }
+
+        jdbcTemplate.update("DELETE FROM agent_tool WHERE agent_id = ?", agentId);
+        for (String toolName : toolNames) {
+            jdbcTemplate.update(
+                    "INSERT INTO agent_tool (agent_id, tool_name) VALUES (?, ?)",
+                    agentId,
+                    toolName
+            );
+        }
+
+        jdbcTemplate.update("DELETE FROM agent_skill_binding WHERE agent_id = ?", agentId);
+        for (Long skillId : skillIds) {
+            jdbcTemplate.update(
+                    "INSERT INTO agent_skill_binding (agent_id, skill_id) VALUES (?, ?)",
+                    agentId,
+                    skillId
+            );
+        }
+    }
+
+    public List<Long> activeKnowledgeBaseIds() {
+        return jdbcTemplate.query(
+                "SELECT id FROM knowledge_base WHERE active = TRUE ORDER BY id",
+                (resultSet, rowNumber) -> resultSet.getLong("id")
+        );
+    }
+
     public int countReferences(long id) {
         Long count = jdbcTemplate.queryForObject(
                 """
@@ -122,9 +169,11 @@ public class AgentRepository {
                     (SELECT COUNT(*) FROM conversation WHERE agent_id = ?) +
                     (SELECT COUNT(*) FROM agent_skill WHERE agent_id = ?) +
                     (SELECT COUNT(*) FROM mcp_server WHERE agent_id = ?) +
-                    (SELECT COUNT(*) FROM evaluation_run WHERE agent_id = ?)
+                    (SELECT COUNT(*) FROM evaluation_run WHERE agent_id = ?) +
+                    (SELECT COUNT(*) FROM skill_invocation WHERE agent_id = ?)
                 """,
                 Long.class,
+                id,
                 id,
                 id,
                 id,
@@ -145,9 +194,46 @@ public class AgentRepository {
                 resultSet.getString("description"),
                 resultSet.getString("system_prompt"),
                 resultSet.getString("model_name"),
+                resultSet.getInt("rag_context_token_budget"),
+                List.of(),
+                List.of(),
+                List.of(),
                 resultSet.getBoolean("active"),
                 toLocalDateTime(resultSet.getTimestamp("created_at")),
                 toLocalDateTime(resultSet.getTimestamp("updated_at"))
+        );
+    }
+
+    private AgentDetails withBindings(AgentDetails agent) {
+        List<Long> knowledgeBaseIds = jdbcTemplate.query(
+                "SELECT knowledge_base_id FROM agent_knowledge_base WHERE agent_id = ? ORDER BY knowledge_base_id",
+                (resultSet, rowNumber) -> resultSet.getLong("knowledge_base_id"),
+                agent.id()
+        );
+        List<String> toolNames = jdbcTemplate.query(
+                "SELECT tool_name FROM agent_tool WHERE agent_id = ? ORDER BY tool_name",
+                (resultSet, rowNumber) -> resultSet.getString("tool_name"),
+                agent.id()
+        );
+        List<Long> skillIds = jdbcTemplate.query(
+                "SELECT skill_id FROM agent_skill_binding WHERE agent_id = ? ORDER BY skill_id",
+                (resultSet, rowNumber) -> resultSet.getLong("skill_id"),
+                agent.id()
+        );
+        return new AgentDetails(
+                agent.id(),
+                agent.slug(),
+                agent.name(),
+                agent.description(),
+                agent.systemPrompt(),
+                agent.modelName(),
+                agent.ragContextTokenBudget(),
+                knowledgeBaseIds,
+                toolNames,
+                skillIds,
+                agent.active(),
+                agent.createdAt(),
+                agent.updatedAt()
         );
     }
 

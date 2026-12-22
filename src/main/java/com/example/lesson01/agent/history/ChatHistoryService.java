@@ -292,7 +292,7 @@ public class ChatHistoryService {
         return jdbcTemplate.query(
                 """
                 SELECT mc.message_id, mc.chunk_id, mc.document_id, mc.score, mc.excerpt,
-                       kd.file_name, kc.page_number, kc.section_title
+                       kd.file_name, kc.page_number, kc.section_title, kc.token_count
                 FROM message_citation mc
                 JOIN chat_message m ON m.id = mc.message_id
                 JOIN conversation c ON c.id = m.conversation_id
@@ -310,6 +310,7 @@ public class ChatHistoryService {
                                 resultSet.getObject("page_number", Integer.class),
                                 resultSet.getString("section_title"),
                                 resultSet.getString("excerpt"),
+                                resultSet.getObject("token_count", Integer.class),
                                 resultSet.getDouble("score")
                         )
                 ),

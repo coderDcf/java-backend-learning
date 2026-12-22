@@ -122,17 +122,25 @@ public class KnowledgeService {
                 .toList();
     }
 
-    public List<KnowledgeSearchResult> searchDefault(String query) {
-        long knowledgeBaseId = repository.defaultBaseId();
-        boolean hasReadyDocuments = repository.listDocuments(knowledgeBaseId).stream()
-                .anyMatch(document -> "READY".equals(document.status()));
-        if (!hasReadyDocuments) {
+    public List<KnowledgeSearchResult> searchBound(List<Long> knowledgeBaseIds, String query) {
+        if (knowledgeBaseIds == null || knowledgeBaseIds.isEmpty()) {
             return List.of();
         }
-        return search(
-                knowledgeBaseId,
-                new KnowledgeSearchRequest(query, properties.topK(), properties.similarityThreshold())
-        );
+        return knowledgeBaseIds.stream()
+                .distinct()
+                .filter(knowledgeBaseId -> repository.listDocuments(knowledgeBaseId).stream()
+                        .anyMatch(document -> "READY".equals(document.status())))
+                .flatMap(knowledgeBaseId -> search(
+                        knowledgeBaseId,
+                        new KnowledgeSearchRequest(
+                                query,
+                                properties.topK(),
+                                properties.similarityThreshold()
+                        )
+                ).stream())
+                .sorted(java.util.Comparator.comparingDouble(KnowledgeSearchResult::score).reversed())
+                .limit(properties.topK())
+                .toList();
     }
 
     public void saveCitations(long messageId, List<KnowledgeSearchResult> citations) {

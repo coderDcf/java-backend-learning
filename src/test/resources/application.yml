@@ -27,6 +27,14 @@ app:
     max-num-chunks: 100
     top-k: 8
     similarity-threshold: 0.5
+    relevance:
+      vector-weight: 0.75
+      lexical-weight: 0.25
+      strong-vector-threshold: 0.72
+      min-lexical-score: 0.08
+      min-final-score: 0.46
+      min-top-score-gap: 0.02
+      weak-ambiguity-ceiling: 0.52
     embedding:
       api-key:
       base-url:

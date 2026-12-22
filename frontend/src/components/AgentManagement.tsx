@@ -6,6 +6,7 @@ import {
   Empty,
   Form,
   Input,
+  InputNumber,
   Modal,
   Popconfirm,
   Segmented,
@@ -37,7 +38,11 @@ import {
   type AgentInput,
 } from '../api/agents'
 import { getAvailableModels, type ModelOption } from '../api/models'
+import { getKnowledgeBases, type KnowledgeBaseSummary } from '../api/knowledge'
+import { getAvailableTools, type ToolDefinitionDetails } from '../api/tools'
+import { getSkills, type SkillDetails } from '../api/skills'
 import { useAgentWorkspace } from '../contexts/AgentWorkspaceContext'
+import { getToolDisplayName } from '../utils/toolLabels'
 
 const { Text, Title } = Typography
 const { TextArea } = Input
@@ -63,6 +68,15 @@ export function AgentManagement() {
   const [models, setModels] = useState<ModelOption[]>([])
   const [modelsLoading, setModelsLoading] = useState(false)
   const [modelError, setModelError] = useState<string | null>(null)
+  const [knowledgeBases, setKnowledgeBases] = useState<KnowledgeBaseSummary[]>([])
+  const [knowledgeBasesLoading, setKnowledgeBasesLoading] = useState(false)
+  const [knowledgeBaseError, setKnowledgeBaseError] = useState<string | null>(null)
+  const [availableTools, setAvailableTools] = useState<ToolDefinitionDetails[]>([])
+  const [toolsLoading, setToolsLoading] = useState(false)
+  const [toolError, setToolError] = useState<string | null>(null)
+  const [skills, setSkills] = useState<SkillDetails[]>([])
+  const [skillsLoading, setSkillsLoading] = useState(false)
+  const [skillError, setSkillError] = useState<string | null>(null)
 
   const loadAgents = useCallback(async (refresh = false) => {
     refresh ? setRefreshing(true) : setLoading(true)
@@ -93,9 +107,49 @@ export function AgentManagement() {
     }
   }, [])
 
+  const loadKnowledgeBases = useCallback(async () => {
+    setKnowledgeBasesLoading(true)
+    setKnowledgeBaseError(null)
+    try {
+      setKnowledgeBases(await getKnowledgeBases())
+    } catch (loadError) {
+      setKnowledgeBaseError(loadError instanceof Error ? loadError.message : '知识库列表加载失败')
+    } finally {
+      setKnowledgeBasesLoading(false)
+    }
+  }, [])
+
+  const loadAvailableTools = useCallback(async () => {
+    setToolsLoading(true)
+    setToolError(null)
+    try {
+      setAvailableTools(await getAvailableTools())
+    } catch (loadError) {
+      setToolError(loadError instanceof Error ? loadError.message : '工具列表加载失败')
+    } finally {
+      setToolsLoading(false)
+    }
+  }, [])
+
+  const loadSkills = useCallback(async () => {
+    setSkillsLoading(true)
+    setSkillError(null)
+    try {
+      setSkills(await getSkills())
+    } catch (loadError) {
+      setSkillError(loadError instanceof Error ? loadError.message : 'Skill 列表加载失败')
+    } finally {
+      setSkillsLoading(false)
+    }
+  }, [])
+
   useEffect(() => {
-    if (editorOpen) void loadModels()
-  }, [editorOpen, loadModels])
+    if (!editorOpen) return
+    void loadModels()
+    void loadKnowledgeBases()
+    void loadAvailableTools()
+    void loadSkills()
+  }, [editorOpen, loadAvailableTools, loadKnowledgeBases, loadModels, loadSkills])
 
   useEffect(() => {
     if (!editorOpen) return
@@ -106,6 +160,10 @@ export function AgentManagement() {
         description: editingAgent.description ?? '',
         systemPrompt: editingAgent.systemPrompt,
         modelName: editingAgent.modelName,
+        ragContextTokenBudget: editingAgent.ragContextTokenBudget,
+        knowledgeBaseIds: editingAgent.knowledgeBaseIds,
+        toolNames: editingAgent.toolNames,
+        skillIds: editingAgent.skillIds ?? [],
         active: editingAgent.active,
       })
       return
@@ -117,6 +175,10 @@ export function AgentManagement() {
       description: '',
       systemPrompt: '',
       modelName: 'qwen3.7-plus',
+      ragContextTokenBudget: 1200,
+      knowledgeBaseIds: [],
+      toolNames: [],
+      skillIds: [],
       active: true,
     })
   }, [editingAgent, editorOpen, form])
@@ -144,6 +206,21 @@ export function AgentManagement() {
     }
     return options
   }, [editingAgent, models])
+
+  const knowledgeBaseOptions = useMemo(() => knowledgeBases.map((knowledgeBase) => ({
+    value: knowledgeBase.id,
+    label: knowledgeBase.name,
+  })), [knowledgeBases])
+
+  const toolOptions = useMemo(() => availableTools.map((tool) => ({
+    value: tool.name,
+    label: `${getToolDisplayName(tool.name)}  ${tool.name}`,
+  })), [availableTools])
+
+  const skillOptions = useMemo(() => skills.map((skill) => ({
+    value: skill.id,
+    label: `${skill.name}  ${skill.key}${skill.active ? '' : '  已停用'}`,
+  })), [skills])
 
   const openCreate = () => {
     setEditingAgent(null)
@@ -439,6 +516,77 @@ export function AgentManagement() {
               <Switch checkedChildren="启用" unCheckedChildren="停用" />
             </Form.Item>
           </div>
+
+          <div className="agent-form-grid agent-form-grid-compact">
+            <Form.Item
+              label="知识库"
+              name="knowledgeBaseIds"
+              validateStatus={knowledgeBaseError ? 'error' : undefined}
+              help={knowledgeBaseError}
+            >
+              <Select
+                mode="multiple"
+                allowClear
+                loading={knowledgeBasesLoading}
+                optionFilterProp="label"
+                placeholder="选择知识库"
+                options={knowledgeBaseOptions}
+                maxTagCount="responsive"
+                notFoundContent={knowledgeBasesLoading ? <Spin size="small" /> : '没有可用知识库'}
+              />
+            </Form.Item>
+            <Form.Item
+              label="RAG 上下文预算"
+              name="ragContextTokenBudget"
+              rules={[
+                { required: true, message: '请输入上下文预算' },
+                { type: 'number', min: 200, max: 8000, message: '请输入 200 到 8000' },
+              ]}
+            >
+              <InputNumber
+                min={200}
+                max={8000}
+                step={100}
+                style={{ width: '100%' }}
+              />
+            </Form.Item>
+          </div>
+
+          <Form.Item
+            label="Skill"
+            name="skillIds"
+            validateStatus={skillError ? 'error' : undefined}
+            help={skillError}
+          >
+            <Select
+              mode="multiple"
+              allowClear
+              loading={skillsLoading}
+              optionFilterProp="label"
+              placeholder="选择 Skill"
+              options={skillOptions}
+              maxTagCount="responsive"
+              notFoundContent={skillsLoading ? <Spin size="small" /> : '没有可用 Skill'}
+            />
+          </Form.Item>
+
+          <Form.Item
+            label="工具"
+            name="toolNames"
+            validateStatus={toolError ? 'error' : undefined}
+            help={toolError}
+          >
+            <Select
+              mode="multiple"
+              allowClear
+              loading={toolsLoading}
+              optionFilterProp="label"
+              placeholder="选择工具"
+              options={toolOptions}
+              maxTagCount="responsive"
+              notFoundContent={toolsLoading ? <Spin size="small" /> : '没有可用工具'}
+            />
+          </Form.Item>
 
           <Form.Item
             label="系统提示词"

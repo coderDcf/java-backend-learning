@@ -8,8 +8,15 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import com.example.lesson01.agent.runtime.ActiveGenerationRegistry;
+import reactor.core.Disposable;
+import reactor.core.publisher.Flux;
+
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -28,6 +35,47 @@ class AssistantControllerTest {
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private ActiveGenerationRegistry activeGenerationRegistry;
+
+    @Test
+    void shouldCancelTheRequestedActiveGeneration() throws Exception {
+        String sessionId = "session-cancel-test-0001";
+        String taskId = "task-cancel-test-0001";
+        ActiveGenerationRegistry.ActiveGeneration generation = activeGenerationRegistry.register(
+                1L,
+                sessionId,
+                taskId
+        );
+        AtomicBoolean modelCancelled = new AtomicBoolean();
+        Disposable subscription = Flux.never()
+                .doOnCancel(() -> modelCancelled.set(true))
+                .takeUntilOther(generation.cancellationSignal())
+                .subscribe();
+        try {
+            mockMvc.perform(post("/api/agents/messages/cancel")
+                            .param("agentId", "1")
+                            .param("sessionId", sessionId)
+                            .param("taskId", taskId))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data").value(true))
+                    .andExpect(jsonPath("$.message").value("已终止回答生成"));
+
+            assertThat(modelCancelled).isTrue();
+
+            mockMvc.perform(post("/api/agents/messages/cancel")
+                            .param("agentId", "1")
+                            .param("sessionId", sessionId)
+                            .param("taskId", taskId))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data").value(false));
+        }
+        finally {
+            generation.close();
+            subscription.dispose();
+        }
+    }
 
     @Test
     void shouldReportStubProviderStatus() throws Exception {
@@ -158,6 +206,70 @@ class AssistantControllerTest {
                 .andExpect(jsonPath("$.data[0].description").isNotEmpty())
                 .andExpect(jsonPath("$.data[0].sourceType").value("LOCAL"))
                 .andExpect(jsonPath("$.data[0].inputSchema").isNotEmpty());
+    }
+
+    @Test
+    void shouldOnlyExposeAndExecuteToolsBoundToAgent() throws Exception {
+        jdbcTemplate.update(
+                """
+                INSERT INTO agent_config (slug, name, system_prompt, model_name, active)
+                VALUES (?, ?, ?, ?, TRUE)
+                """,
+                "tool-binding-agent",
+                "工具绑定助手",
+                "你是工具绑定测试助手。",
+                "qwen3.7-plus"
+        );
+        long agentId = jdbcTemplate.queryForObject(
+                "SELECT id FROM agent_config WHERE slug = ?",
+                Long.class,
+                "tool-binding-agent"
+        );
+        jdbcTemplate.update(
+                "INSERT INTO agent_tool (agent_id, tool_name) VALUES (?, ?)",
+                agentId,
+                "explain_lol_term"
+        );
+
+        mockMvc.perform(get("/api/agents/tools").param("agentId", String.valueOf(agentId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].name").value("explain_lol_term"));
+
+        MvcResult unboundResult = mockMvc.perform(post("/api/agents/messages")
+                        .param("agentId", String.valueOf(agentId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .accept(MediaType.TEXT_EVENT_STREAM, MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "sessionId": "session-unbound-tool-0001",
+                                  "taskId": "task-unbound-tool-0001",
+                                  "message": "英雄联盟怎么玩，获胜条件是什么？"
+                                }
+                                """))
+                .andExpect(request().asyncStarted())
+                .andReturn();
+        mockMvc.perform(asyncDispatch(unboundResult))
+                .andExpect(status().isOk())
+                .andExpect(content().string(not(containsString("tool.started"))));
+
+        MvcResult boundResult = mockMvc.perform(post("/api/agents/messages")
+                        .param("agentId", String.valueOf(agentId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .accept(MediaType.TEXT_EVENT_STREAM, MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "sessionId": "session-bound-tool-0001",
+                                  "taskId": "task-bound-tool-0001",
+                                  "message": "什么是 Gank？"
+                                }
+                                """))
+                .andExpect(request().asyncStarted())
+                .andReturn();
+        mockMvc.perform(asyncDispatch(boundResult))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("tool.started")))
+                .andExpect(content().string(containsString("explain_lol_term")));
     }
 
     @Test

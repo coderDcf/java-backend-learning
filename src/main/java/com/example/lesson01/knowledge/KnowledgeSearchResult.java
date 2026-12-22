@@ -7,6 +7,7 @@ public record KnowledgeSearchResult(
         Integer pageNumber,
         String sectionTitle,
         String excerpt,
+        Integer tokenCount,
         double score
 ) {
 }

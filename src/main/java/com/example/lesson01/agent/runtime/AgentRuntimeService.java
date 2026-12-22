@@ -2,14 +2,20 @@ package com.example.lesson01.agent.runtime;
 
 import com.example.lesson01.agent.management.AgentDetails;
 import com.example.lesson01.agent.management.AgentManagementService;
+import com.example.lesson01.agent.skill.SkillService;
 import org.springframework.stereotype.Service;
 
 @Service
 public class AgentRuntimeService {
     private final AgentManagementService agentManagementService;
+    private final SkillService skillService;
 
-    public AgentRuntimeService(AgentManagementService agentManagementService) {
+    public AgentRuntimeService(
+            AgentManagementService agentManagementService,
+            SkillService skillService
+    ) {
         this.agentManagementService = agentManagementService;
+        this.skillService = skillService;
     }
 
     public AgentRuntimeConfig get(long agentId) {
@@ -30,7 +36,11 @@ public class AgentRuntimeService {
                 agent.slug(),
                 agent.name(),
                 agent.systemPrompt(),
-                agent.modelName()
+                agent.modelName(),
+                agent.ragContextTokenBudget(),
+                agent.knowledgeBaseIds(),
+                agent.toolNames(),
+                skillService.activeForAgent(agent.id())
         );
     }
 }

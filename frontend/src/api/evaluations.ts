@@ -1,6 +1,6 @@
 import { apiUrl } from './url'
 
-export type EvaluationStatus = 'COMPLETED' | 'FAILED'
+export type EvaluationStatus = 'COMPLETED' | 'FAILED' | 'CANCELLED'
 
 export interface EvaluationRunSummary {
   id: number

@@ -43,6 +43,34 @@ interface StreamOptions {
   onReasoning?: (reasoning: ReasoningTraceDetails) => void
 }
 
+interface ApiResponse<T> {
+  success: boolean
+  message: string
+  data: T
+}
+
+export async function cancelAssistantMessage(
+  agentId: number,
+  sessionId: string,
+  taskId: string,
+): Promise<boolean> {
+  let response: Response
+  try {
+    response = await fetch(apiUrl('/api/agents/messages/cancel', { agentId, sessionId, taskId }), {
+      method: 'POST',
+      headers: { Accept: 'application/json' },
+    })
+  } catch {
+    throw new Error('无法确认模型终止状态，请检查后端服务')
+  }
+
+  const body = await response.json().catch(() => null) as ApiResponse<boolean> | null
+  if (!response.ok || !body?.success) {
+    throw new Error(body?.message ?? `终止请求失败（HTTP ${response.status}）`)
+  }
+  return body.data
+}
+
 export async function streamAssistantMessage(
   message: string,
   {

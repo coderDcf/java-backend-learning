@@ -7,10 +7,14 @@ import com.example.lesson01.agent.ReasoningTraceDetails;
 import com.example.lesson01.agent.TokenUsageDetails;
 import com.example.lesson01.agent.ThinkingStepCollector;
 import com.example.lesson01.agent.history.ChatHistoryService;
+import com.example.lesson01.agent.history.ChatPromptMessage;
 import com.example.lesson01.agent.history.ConversationSummary;
 import com.example.lesson01.agent.history.StoredChatMessage;
+import com.example.lesson01.agent.runtime.ActiveGenerationRegistry;
 import com.example.lesson01.agent.runtime.AgentRuntimeConfig;
 import com.example.lesson01.agent.runtime.AgentRuntimeService;
+import com.example.lesson01.agent.skill.SkillInvocationBatch;
+import com.example.lesson01.agent.skill.SkillInvocationService;
 import com.example.lesson01.agent.tool.LocalToolRegistry;
 import com.example.lesson01.agent.tool.ToolDefinitionDetails;
 import com.example.lesson01.agent.tool.ToolExecutionDetails;
@@ -42,6 +46,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 @RestController
@@ -56,6 +61,8 @@ public class AssistantController {
     private final LocalToolRegistry localToolRegistry;
     private final KnowledgeService knowledgeService;
     private final EvaluationTraceService evaluationTraceService;
+    private final ActiveGenerationRegistry activeGenerationRegistry;
+    private final SkillInvocationService skillInvocationService;
 
     public AssistantController(
             AssistantService assistantService,
@@ -64,7 +71,9 @@ public class AssistantController {
             ChatHistoryService chatHistoryService,
             LocalToolRegistry localToolRegistry,
             KnowledgeService knowledgeService,
-            EvaluationTraceService evaluationTraceService
+            EvaluationTraceService evaluationTraceService,
+            ActiveGenerationRegistry activeGenerationRegistry,
+            SkillInvocationService skillInvocationService
     ) {
         this.assistantService = assistantService;
         this.properties = properties;
@@ -73,6 +82,8 @@ public class AssistantController {
         this.localToolRegistry = localToolRegistry;
         this.knowledgeService = knowledgeService;
         this.evaluationTraceService = evaluationTraceService;
+        this.activeGenerationRegistry = activeGenerationRegistry;
+        this.skillInvocationService = skillInvocationService;
     }
 
     @GetMapping("/status")
@@ -95,8 +106,12 @@ public class AssistantController {
 
     @GetMapping("/tools")
     public ApiResponse<List<ToolDefinitionDetails>> tools(@RequestParam long agentId) {
-        agentRuntimeService.get(agentId);
-        return ApiResponse.success(HttpStatus.OK, "查询成功", localToolRegistry.definitions());
+        AgentRuntimeConfig agent = agentRuntimeService.get(agentId);
+        return ApiResponse.success(
+                HttpStatus.OK,
+                "查询成功",
+                localToolRegistry.definitions(agent.toolNames())
+        );
     }
 
     @GetMapping("/sessions/messages")
@@ -121,6 +136,21 @@ public class AssistantController {
         );
     }
 
+    @PostMapping("/messages/cancel")
+    public ApiResponse<Boolean> cancelMessage(
+            @RequestParam long agentId,
+            @RequestParam String sessionId,
+            @RequestParam String taskId
+    ) {
+        agentRuntimeService.get(agentId);
+        boolean cancelled = activeGenerationRegistry.cancel(agentId, sessionId, taskId);
+        return ApiResponse.success(
+                HttpStatus.OK,
+                cancelled ? "已终止回答生成" : "当前任务已结束或不存在",
+                cancelled
+        );
+    }
+
     @PostMapping(
             value = "/messages",
             consumes = MediaType.APPLICATION_JSON_VALUE,
@@ -136,6 +166,10 @@ public class AssistantController {
         String modelName = agent.modelName();
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
         chatHistoryService.startTurn(agentId, request.sessionId(), request.taskId(), request.message());
+        List<ChatPromptMessage> promptMessages = chatHistoryService.getPromptMessages(
+                agentId,
+                request.sessionId()
+        );
         EvaluationTraceContext evaluationTrace = evaluationTraceService.start(
                 agentId,
                 request.sessionId(),
@@ -144,21 +178,31 @@ public class AssistantController {
                 modelName,
                 request.message()
         );
+        ActiveGenerationRegistry.ActiveGeneration activeGeneration = activeGenerationRegistry.register(
+                agentId,
+                request.sessionId(),
+                request.taskId()
+        );
+        SkillInvocationBatch skillInvocations = startSkillInvocations(
+                agent,
+                request.sessionId(),
+                request.taskId()
+        );
         StringBuilder assistantContent = new StringBuilder();
         StringBuilder reasoningContent = new StringBuilder();
         ThinkingStepCollector thinkingSteps = new ThinkingStepCollector();
         AtomicReference<TokenUsageDetails> tokenUsage = new AtomicReference<>();
         List<KnowledgeSearchResult> citations = new CopyOnWriteArrayList<>();
         Map<String, ToolExecutionDetails> toolExecutions = new ConcurrentHashMap<>();
+        AtomicBoolean terminalPersisted = new AtomicBoolean();
 
-        Flux<ServerSentEvent<ChatStreamEvent>> deltas = assistantService
-                .streamReply(
+        Flux<ServerSentEvent<ChatStreamEvent>> deltas = Flux.defer(() -> assistantService.streamReply(
                         agent,
                         request.sessionId(),
                         request.taskId(),
-                        chatHistoryService.getPromptMessages(agentId, request.sessionId()),
+                        promptMessages,
                         evaluationTrace
-                )
+                ))
                 .doOnNext(replyEvent -> {
                     if ("message.delta".equals(replyEvent.type())) {
                         assistantContent.append(replyEvent.content());
@@ -206,6 +250,8 @@ public class AssistantController {
                             assistantContent.toString(),
                             tokenUsage.get()
                     );
+                    completeSkillInvocations(skillInvocations);
+                    terminalPersisted.set(true);
                     return Flux.just(
                             event(
                                     "message.reasoning",
@@ -226,7 +272,10 @@ public class AssistantController {
         return deltas.concatWith(completed)
                 .onErrorResume(error -> {
                     LOGGER.warn("对话处理失败: {}: {}", error.getClass().getSimpleName(), error.getMessage());
-                    persistEvaluationFailure(evaluationTrace, error);
+                    if (terminalPersisted.compareAndSet(false, true)) {
+                        persistEvaluationFailure(evaluationTrace, error);
+                        failSkillInvocations(skillInvocations, error);
+                    }
                     return Flux.just(event(
                             "error",
                             ChatStreamEvent.error(
@@ -236,12 +285,35 @@ public class AssistantController {
                             )
                     ));
                 })
+                .takeUntilOther(activeGeneration.cancellationSignal())
                 .doFinally(signalType -> {
-                    if (signalType == SignalType.CANCEL) {
-                        persistEvaluationFailure(
-                                evaluationTrace,
-                                new IllegalStateException("客户端在回答完成前取消了请求")
-                        );
+                    try {
+                        boolean cancelled = activeGeneration.cancellationRequested()
+                                || signalType == SignalType.CANCEL;
+                        if (cancelled && terminalPersisted.compareAndSet(false, true)) {
+                            persistCancelledAssistantMessage(
+                                    agentId,
+                                    request.sessionId(),
+                                    request.taskId(),
+                                    modelName,
+                                    startedAtNanos,
+                                    assistantContent.toString(),
+                                    reasoningContent.toString(),
+                                    tokenUsage.get(),
+                                    citations,
+                                    toolExecutions.size(),
+                                    thinkingSteps.steps()
+                            );
+                            persistEvaluationCancellation(
+                                    evaluationTrace,
+                                    assistantContent.toString(),
+                                    tokenUsage.get()
+                            );
+                            cancelSkillInvocations(skillInvocations);
+                        }
+                    }
+                    finally {
+                        activeGeneration.close();
                     }
                 });
     }
@@ -342,6 +414,109 @@ public class AssistantController {
         }
         catch (RuntimeException traceError) {
             LOGGER.warn("评测追踪保存失败: {}", traceError.getMessage());
+        }
+    }
+
+    private SkillInvocationBatch startSkillInvocations(
+            AgentRuntimeConfig agent,
+            String sessionId,
+            String taskId
+    ) {
+        try {
+            return skillInvocationService.start(agent, sessionId, taskId);
+        }
+        catch (RuntimeException error) {
+            LOGGER.warn("Skill 调用记录创建失败: {}", error.getMessage());
+            return SkillInvocationBatch.empty(agent.id(), taskId);
+        }
+    }
+
+    private void completeSkillInvocations(SkillInvocationBatch batch) {
+        try {
+            skillInvocationService.complete(batch);
+        }
+        catch (RuntimeException error) {
+            LOGGER.warn("Skill 调用记录完成失败: {}", error.getMessage());
+        }
+    }
+
+    private void failSkillInvocations(SkillInvocationBatch batch, Throwable failure) {
+        try {
+            skillInvocationService.fail(batch, failure);
+        }
+        catch (RuntimeException error) {
+            LOGGER.warn("Skill 调用失败记录保存失败: {}", error.getMessage());
+        }
+    }
+
+    private void cancelSkillInvocations(SkillInvocationBatch batch) {
+        try {
+            skillInvocationService.cancel(batch);
+        }
+        catch (RuntimeException error) {
+            LOGGER.warn("Skill 调用取消记录保存失败: {}", error.getMessage());
+        }
+    }
+
+    private void persistEvaluationCancellation(
+            EvaluationTraceContext trace,
+            String partialResponse,
+            TokenUsageDetails usage
+    ) {
+        try {
+            evaluationTraceService.cancel(trace, partialResponse, usage);
+        }
+        catch (RuntimeException traceError) {
+            LOGGER.warn("终止评测追踪保存失败: {}", traceError.getMessage());
+        }
+    }
+
+    private void persistCancelledAssistantMessage(
+            long agentId,
+            String sessionId,
+            String taskId,
+            String modelName,
+            long startedAtNanos,
+            String partialResponse,
+            String reasoningContent,
+            TokenUsageDetails usage,
+            List<KnowledgeSearchResult> citations,
+            int toolCount,
+            List<com.example.lesson01.agent.ThinkingStepDetails> thinkingSteps
+    ) {
+        try {
+            ReasoningTraceDetails partialReasoning = reasoningTrace(
+                    modelName,
+                    startedAtNanos,
+                    citations.size(),
+                    toolCount,
+                    reasoningContent,
+                    thinkingSteps
+            );
+            ReasoningTraceDetails cancelledReasoning = new ReasoningTraceDetails(
+                    "回答已由用户终止，保留终止前生成的内容。",
+                    partialReasoning.content(),
+                    partialReasoning.model(),
+                    partialReasoning.durationMs(),
+                    partialReasoning.citationCount(),
+                    partialReasoning.toolCount(),
+                    partialReasoning.steps()
+            );
+            String storedContent = partialResponse.isBlank()
+                    ? "回答在生成内容前已终止。"
+                    : partialResponse.stripTrailing() + "\n\n> 回答已终止。";
+            long messageId = chatHistoryService.saveAssistantMessage(
+                    agentId,
+                    sessionId,
+                    taskId,
+                    storedContent,
+                    usage,
+                    cancelledReasoning
+            );
+            knowledgeService.saveCitations(messageId, citations);
+        }
+        catch (RuntimeException persistenceError) {
+            LOGGER.warn("终止回答保存失败: {}", persistenceError.getMessage());
         }
     }
 

@@ -13,6 +13,7 @@ import {
   CopyOutlined,
   DatabaseOutlined,
   DeleteOutlined,
+  DownOutlined,
   HistoryOutlined,
   LoadingOutlined,
   MenuFoldOutlined,
@@ -27,7 +28,7 @@ import {
   ThunderboltOutlined,
   UserOutlined,
 } from '@ant-design/icons'
-import { streamAssistantMessage } from '../api/chat'
+import { cancelAssistantMessage, streamAssistantMessage } from '../api/chat'
 import type { ToolExecutionDetails, ToolExecutionStatus } from '../api/toolExecution'
 import type { TokenUsageDetails } from '../api/tokenUsage'
 import type { KnowledgeSearchResult } from '../api/knowledge'
@@ -64,6 +65,15 @@ interface ChatMessage {
   reasoning?: ReasoningTraceDetails | null
   reasoningContent?: string | null
   thinkingSteps?: ThinkingStepDetails[]
+  cancelled?: boolean
+}
+
+interface ActiveTurn {
+  agentId: number
+  sessionId: string
+  taskId: string
+  assistantId: string
+  controller: AbortController
 }
 
 type ToolActivity = ToolExecutionDetails
@@ -468,6 +478,8 @@ export function ChatHome() {
   const [draft, setDraft] = useState('')
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [responding, setResponding] = useState(false)
+  const [stopping, setStopping] = useState(false)
+  const [generationStatus, setGenerationStatus] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [historyError, setHistoryError] = useState<string | null>(null)
   const [sessionId, setSessionId] = useState('')
@@ -479,10 +491,13 @@ export function ChatHome() {
   const [historyQuery, setHistoryQuery] = useState('')
   const [historyOpen, setHistoryOpen] = useState(false)
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null)
+  const [showScrollToBottom, setShowScrollToBottom] = useState(false)
   const activeRequest = useRef<AbortController | null>(null)
+  const activeTurn = useRef<ActiveTurn | null>(null)
   const historyLoadVersion = useRef(0)
   const copyResetTimer = useRef<number | null>(null)
   const chatCanvasRef = useRef<HTMLDivElement | null>(null)
+  const keepChatPinnedToBottom = useRef(true)
 
   const loadHistory = useCallback(async () => {
     if (selectedAgentId === null) {
@@ -509,6 +524,7 @@ export function ChatHome() {
     historyLoadVersion.current += 1
     activeRequest.current?.abort()
     activeRequest.current = null
+    activeTurn.current = null
     setMessages([])
     setConversationTitle('')
     setDraft('')
@@ -517,6 +533,10 @@ export function ChatHome() {
     setHistoryError(null)
     setHistoryOpen(false)
     setResponding(false)
+    setStopping(false)
+    setGenerationStatus(null)
+    setShowScrollToBottom(false)
+    keepChatPinnedToBottom.current = true
     setSessionId(selectedAgentId === null ? '' : getActiveSessionId(selectedAgentId))
   }, [selectedAgentId])
 
@@ -526,14 +546,38 @@ export function ChatHome() {
 
   useEffect(() => () => {
     activeRequest.current?.abort()
+    activeTurn.current = null
     if (copyResetTimer.current !== null) window.clearTimeout(copyResetTimer.current)
   }, [])
 
   useLayoutEffect(() => {
-    if (messages.length === 0) return
     const canvas = chatCanvasRef.current
-    if (canvas) canvas.scrollTop = canvas.scrollHeight
-  }, [messages.length, sessionId])
+    if (!canvas || messages.length === 0) {
+      setShowScrollToBottom(false)
+      return
+    }
+    if (keepChatPinnedToBottom.current) {
+      canvas.scrollTop = canvas.scrollHeight
+      setShowScrollToBottom(false)
+    }
+  }, [messages, responding, sessionId])
+
+  const updateChatScrollPosition = useCallback(() => {
+    const canvas = chatCanvasRef.current
+    if (!canvas) return
+    const distanceToBottom = canvas.scrollHeight - canvas.scrollTop - canvas.clientHeight
+    const atBottom = distanceToBottom <= 48
+    keepChatPinnedToBottom.current = atBottom
+    setShowScrollToBottom(messages.length > 0 && !atBottom)
+  }, [messages.length])
+
+  const scrollChatToBottom = useCallback((behavior: ScrollBehavior = 'smooth') => {
+    const canvas = chatCanvasRef.current
+    if (!canvas) return
+    keepChatPinnedToBottom.current = true
+    setShowScrollToBottom(false)
+    canvas.scrollTo({ top: canvas.scrollHeight, behavior })
+  }, [])
 
   const keepToolPanelVisible = useCallback((element: HTMLDetailsElement, open: boolean) => {
     window.requestAnimationFrame(() => {
@@ -572,9 +616,19 @@ export function ChatHome() {
     setDraft('')
     setError(null)
     setResponding(true)
+    setGenerationStatus('正在连接模型')
+    keepChatPinnedToBottom.current = true
+    setShowScrollToBottom(false)
 
     const controller = new AbortController()
     activeRequest.current = controller
+    activeTurn.current = {
+      agentId: selectedAgentId,
+      sessionId,
+      taskId,
+      assistantId,
+      controller,
+    }
 
     try {
       await streamAssistantMessage(content, {
@@ -583,6 +637,7 @@ export function ChatHome() {
         sessionId,
         taskId,
         onDelta: (delta) => {
+          setGenerationStatus('正在生成回答')
           setMessages((current) => current.map((message) => (
             message.id === assistantId
               ? { ...message, content: message.content + delta }
@@ -590,6 +645,7 @@ export function ChatHome() {
           )))
         },
         onReasoningDelta: (delta) => {
+          setGenerationStatus('正在思考')
           setMessages((current) => current.map((message) => (
             message.id === assistantId
               ? {
@@ -603,6 +659,9 @@ export function ChatHome() {
         onToolEvent: (event) => {
           if (!event.tool) return
           const nextTool = event.tool
+          setGenerationStatus(event.type === 'tool.started'
+            ? `正在调用 ${getToolDisplayName(nextTool.name)}`
+            : '正在整理工具结果')
           setMessages((current) => current.map((message) => {
             if (message.id !== assistantId) return message
 
@@ -621,6 +680,7 @@ export function ChatHome() {
           }))
         },
         onUsage: (usage) => {
+          setGenerationStatus('正在完成回答')
           setMessages((current) => current.map((message) => (
             message.id === assistantId ? { ...message, usage } : message
           )))
@@ -639,6 +699,9 @@ export function ChatHome() {
         },
         onKnowledgeEvent: (event) => {
           if (!event.knowledge) return
+          setGenerationStatus(event.type === 'knowledge.started'
+            ? '正在检索知识库'
+            : '正在整理知识信息')
           setMessages((current) => current.map((message) => (
             message.id === assistantId
               ? {
@@ -652,6 +715,7 @@ export function ChatHome() {
           )))
         },
         onReasoning: (reasoning) => {
+          setGenerationStatus('正在完成回答')
           setMessages((current) => current.map((message) => (
             message.id === assistantId
               ? {
@@ -678,8 +742,38 @@ export function ChatHome() {
       }
     } finally {
       if (activeRequest.current === controller) activeRequest.current = null
+      if (activeTurn.current?.controller === controller) activeTurn.current = null
       setResponding(false)
+      setStopping(false)
+      setGenerationStatus(null)
       void loadHistory()
+    }
+  }
+
+  const stopGeneration = async () => {
+    const turn = activeTurn.current
+    if (turn === null || stopping) return
+
+    setStopping(true)
+    setGenerationStatus('正在终止回答')
+    const cancellation = cancelAssistantMessage(turn.agentId, turn.sessionId, turn.taskId)
+    turn.controller.abort()
+    setMessages((current) => current.map((message) => (
+      message.id === turn.assistantId
+        ? {
+            ...message,
+            content: message.content || '回答在生成内容前已终止。',
+            cancelled: true,
+          }
+        : message
+    )))
+
+    try {
+      await cancellation
+    } catch (cancelError) {
+      setError(cancelError instanceof Error ? cancelError.message : '模型终止请求失败')
+    } finally {
+      setStopping(false)
     }
   }
 
@@ -704,6 +798,8 @@ export function ChatHome() {
       })))
       setConversationTitle(session.title)
       setSessionId(session.sessionId)
+      keepChatPinnedToBottom.current = true
+      setShowScrollToBottom(false)
       sessionStorage.setItem(activeSessionKey(selectedAgentId), session.sessionId)
       setDraft('')
       setError(null)
@@ -724,7 +820,10 @@ export function ChatHome() {
     setDraft('')
     setError(null)
     setResponding(false)
+    setGenerationStatus(null)
     setHistoryOpen(false)
+    keepChatPinnedToBottom.current = true
+    setShowScrollToBottom(false)
     const nextSessionId = createCompactId()
     sessionStorage.setItem(activeSessionKey(selectedAgentId), nextSessionId)
     setSessionId(nextSessionId)
@@ -748,7 +847,18 @@ export function ChatHome() {
   }
 
   const showWelcome = messages.length === 0
-  const filteredHistory = history.filter((session) => (
+  const activeSessionInHistory = history.some((session) => session.sessionId === sessionId)
+  const historyWithActiveSession = responding && sessionId && !activeSessionInHistory
+    ? [{
+        sessionId,
+        title: conversationTitle || '新对话',
+        lastMessage: generationStatus ?? '正在生成回答',
+        messageCount: messages.length,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      }, ...history]
+    : history
+  const filteredHistory = historyWithActiveSession.filter((session) => (
     `${session.title} ${session.lastMessage}`.toLocaleLowerCase()
       .includes(historyQuery.trim().toLocaleLowerCase())
   ))
@@ -780,7 +890,7 @@ export function ChatHome() {
               <span className="history-panel-mark"><HistoryOutlined /></span>
               <div>
                 <Text strong>历史对话</Text>
-                <Text>{historyLoading ? '正在同步' : `${history.length} 个会话`}</Text>
+                <Text>{historyLoading ? '正在同步' : `${historyWithActiveSession.length} 个会话`}</Text>
               </div>
             </div>
             <Tooltip title="关闭历史">
@@ -835,7 +945,7 @@ export function ChatHome() {
             />
           )}
 
-          {historyLoading ? (
+          {historyLoading && historyWithActiveSession.length === 0 ? (
             <Flex className="chat-history-loading" align="center" justify="center"><Spin /></Flex>
           ) : filteredHistory.length === 0 ? (
             <Empty
@@ -844,25 +954,31 @@ export function ChatHome() {
             />
           ) : (
             <div className="history-panel-list">
-              {filteredHistory.map((session) => (
+              {filteredHistory.map((session) => {
+                const generating = responding && session.sessionId === sessionId
+                return (
                 <div
                   key={session.sessionId}
-                  className={`history-panel-row${session.sessionId === sessionId && messages.length > 0 ? ' is-active' : ''}`}
+                  className={`history-panel-row${session.sessionId === sessionId && messages.length > 0 ? ' is-active' : ''}${generating ? ' is-loading' : ''}`}
                 >
                   <button
                     type="button"
                     className="history-panel-open"
-                    disabled={openingSessionId !== null || deletingSessionId !== null}
+                    disabled={responding || openingSessionId !== null || deletingSessionId !== null}
                     onClick={() => void openConversation(session)}
                   >
                     <span className="history-panel-row-main">
                       <span className="history-panel-row-title">
-                        {openingSessionId === session.sessionId && <Spin size="small" />}
+                        {(generating || openingSessionId === session.sessionId) && <LoadingOutlined spin />}
                         {session.title}
                       </span>
-                      <span className="history-panel-row-preview">{session.lastMessage}</span>
+                      <span className="history-panel-row-preview">
+                        {generating ? generationStatus ?? '正在生成回答' : session.lastMessage}
+                      </span>
                     </span>
-                    <span className="history-panel-row-time">{formatTime(session.updatedAt)}</span>
+                    <span className="history-panel-row-time">
+                      {generating ? '生成中' : formatTime(session.updatedAt)}
+                    </span>
                   </button>
                   <Popconfirm
                     title="删除这个对话？"
@@ -886,7 +1002,8 @@ export function ChatHome() {
                     </Tooltip>
                   </Popconfirm>
                 </div>
-              ))}
+                )
+              })}
             </div>
           )}
         </aside>
@@ -916,8 +1033,11 @@ export function ChatHome() {
               options={activeAgents.map((agent) => ({ value: agent.id, label: agent.name }))}
               onChange={selectAgent}
             />
-            <span className={`assistant-online${selectedAgent ? '' : ' is-offline'}`}>
-              <span /> {selectedAgent ? '已选择' : '未选择'}
+            <span className={`assistant-online${selectedAgent ? '' : ' is-offline'}${responding ? ' is-working' : ''}`}>
+              {responding
+                ? <LoadingOutlined spin />
+                : <span className="assistant-status-dot" />}
+              {stopping ? '终止中' : responding ? '生成中' : selectedAgent ? '已选择' : '未选择'}
             </span>
           </header>
 
@@ -933,7 +1053,11 @@ export function ChatHome() {
             theme="dark"
           >
             <div className="chat-glow-layout">
-              <div className="chat-canvas" ref={chatCanvasRef}>
+              <div
+                className="chat-canvas"
+                ref={chatCanvasRef}
+                onScroll={updateChatScrollPosition}
+              >
             {showWelcome ? (
               <section className="chat-welcome" aria-labelledby="chat-title">
                 <div className="assistant-symbol" aria-hidden="true">
@@ -987,6 +1111,8 @@ export function ChatHome() {
                   || message.tools?.length
                   || message.citations?.length
                   || message.reasoning
+                  || message.cancelled
+                  || (responding && message.id === messages.at(-1)?.id)
                 )).map((message) => (
                   <div className={`message-row message-${message.role}`} key={message.id}>
                     {message.role === 'assistant' && (
@@ -1026,6 +1152,19 @@ export function ChatHome() {
                             onToggle={keepToolPanelVisible}
                           />
                         )}
+                        {message.role === 'assistant' && message.cancelled && (
+                          <Text className="message-cancelled">回答已终止</Text>
+                        )}
+                        {message.role === 'assistant'
+                          && responding
+                          && message.id === messages.at(-1)?.id
+                          && !message.cancelled
+                          && (
+                          <div className="message-generation-status" role="status" aria-live="polite">
+                            <LoadingOutlined spin />
+                            <Text>{generationStatus ?? '正在准备回答'}</Text>
+                          </div>
+                        )}
                       </div>
                       <div className="message-meta">
                         <time dateTime={message.createdAt}>{formatMessageTime(message.createdAt)}</time>
@@ -1052,19 +1191,6 @@ export function ChatHome() {
                     </div>
                   </div>
                 ))}
-                {responding
-                  && !messages.at(-1)?.content
-                  && !messages.at(-1)?.reasoningContent
-                  && !messages.at(-1)?.thinkingSteps?.length
-                  && !messages.at(-1)?.tools?.length
-                  && (
-                  <div className="message-row message-assistant">
-                    <span className="message-avatar" aria-hidden="true"><RobotOutlined /></span>
-                    <div className="typing-indicator" aria-label="正在回复">
-                      <span /><span /><span />
-                    </div>
-                  </div>
-                  )}
                 {error && (
                   <Alert
                     className="chat-error"
@@ -1077,6 +1203,19 @@ export function ChatHome() {
               </section>
             )}
               </div>
+
+              {showScrollToBottom && (
+                <Tooltip title="滚动到最新消息" placement="left">
+                  <Button
+                    className="chat-scroll-bottom"
+                    type="default"
+                    shape="circle"
+                    icon={<DownOutlined />}
+                    aria-label="滚动到最新消息"
+                    onClick={() => scrollChatToBottom()}
+                  />
+                </Tooltip>
+              )}
 
               <div className="composer-wrap">
             <ElectricBorder
@@ -1133,12 +1272,13 @@ export function ChatHome() {
                 />
                 <Flex className="composer-actions" align="center" justify="flex-end">
                   {responding ? (
-                    <Tooltip title="停止生成">
+                    <Tooltip title="终止对话">
                       <Button
                         type="primary"
                         icon={<StopOutlined />}
-                        aria-label="停止生成"
-                        onClick={() => activeRequest.current?.abort()}
+                        loading={stopping}
+                        aria-label="终止对话"
+                        onClick={() => void stopGeneration()}
                       />
                     </Tooltip>
                   ) : (

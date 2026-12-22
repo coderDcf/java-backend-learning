@@ -33,6 +33,40 @@ class EvaluationControllerTest {
     private JdbcTemplate jdbcTemplate;
 
     @Test
+    void shouldPersistCancelledRunWithPartialResponse() throws Exception {
+        String taskId = "task-evaluation-cancel-0001";
+        EvaluationTraceContext trace = evaluationTraceService.start(
+                1L,
+                "session-evaluation-cancel-0001",
+                taskId,
+                "qwen",
+                "qwen3.7-plus",
+                "生成一个较长的回答"
+        );
+
+        evaluationTraceService.cancel(trace, "已经生成的部分回答", null);
+
+        mockMvc.perform(get("/api/evaluations/runs")
+                        .param("agentId", "1")
+                        .param("query", taskId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].status").value("CANCELLED"));
+
+        EvaluationModels.RunSummary run = evaluationTraceService
+                .listRuns(1L, taskId, "CANCELLED")
+                .getFirst();
+        mockMvc.perform(get("/api/evaluations/runs")
+                        .param("agentId", "1")
+                        .param("runId", String.valueOf(run.id())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.responseText").value("已经生成的部分回答"))
+                .andExpect(jsonPath("$.data.events[*].eventType", hasItems(
+                        "TURN_STARTED",
+                        "TURN_CANCELLED"
+                )));
+    }
+
+    @Test
     void shouldPersistCompleteToolCallingTimeline() throws Exception {
         String taskId = "task-evaluation-0001";
         MvcResult result = mockMvc.perform(post("/api/agents/messages").param("agentId", "1")

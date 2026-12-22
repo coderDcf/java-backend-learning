@@ -14,10 +14,18 @@ interface ApiResponse<T> {
 }
 
 export async function getTools(agentId: number): Promise<ToolDefinitionDetails[]> {
+  return requestTools(apiUrl('/api/agents/tools', { agentId }))
+}
+
+export async function getAvailableTools(): Promise<ToolDefinitionDetails[]> {
+  return requestTools('/api/tools')
+}
+
+async function requestTools(url: string): Promise<ToolDefinitionDetails[]> {
   let response: Response
 
   try {
-    response = await fetch(apiUrl('/api/agents/tools', { agentId }))
+    response = await fetch(url)
   } catch {
     throw new Error('无法连接后端服务，请确认 Spring Boot 已启动')
   }

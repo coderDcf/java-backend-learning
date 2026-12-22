@@ -84,17 +84,6 @@ public class KnowledgeRepository {
         return count != null && count > 0;
     }
 
-    public long defaultBaseId() {
-        List<Long> ids = jdbcTemplate.query(
-                "SELECT id FROM knowledge_base WHERE slug = 'league-of-legends' AND active = TRUE",
-                (resultSet, rowNumber) -> resultSet.getLong("id")
-        );
-        if (ids.isEmpty()) {
-            throw new IllegalStateException("未找到默认英雄联盟知识库");
-        }
-        return ids.getFirst();
-    }
-
     public List<KnowledgeDocumentSummary> listDocuments(long knowledgeBaseId) {
         return jdbcTemplate.query(
                 """
@@ -309,7 +298,7 @@ public class KnowledgeRepository {
         return jdbcTemplate.query(
                 """
                 SELECT kc.id AS chunk_id, kc.document_id, kd.file_name,
-                       kc.page_number, kc.section_title
+                       kc.page_number, kc.section_title, kc.token_count
                 FROM knowledge_chunk kc
                 JOIN knowledge_document kd ON kd.id = kc.document_id
                 WHERE kc.vector_id = ? AND kd.status = 'READY'
@@ -321,6 +310,7 @@ public class KnowledgeRepository {
                         resultSet.getObject("page_number", Integer.class),
                         resultSet.getString("section_title"),
                         excerpt,
+                        resultSet.getObject("token_count", Integer.class),
                         score
                 ),
                 vectorId

@@ -1,6 +1,7 @@
 package com.example.lesson01.agent.management;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 public record AgentDetails(
         long id,
@@ -9,6 +10,10 @@ public record AgentDetails(
         String description,
         String systemPrompt,
         String modelName,
+        int ragContextTokenBudget,
+        List<Long> knowledgeBaseIds,
+        List<String> toolNames,
+        List<Long> skillIds,
         boolean active,
         LocalDateTime createdAt,
         LocalDateTime updatedAt

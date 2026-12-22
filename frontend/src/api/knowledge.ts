@@ -36,6 +36,7 @@ export interface KnowledgeSearchResult {
   pageNumber: number | null
   sectionTitle: string | null
   excerpt: string
+  tokenCount: number | null
   score: number
 }
 

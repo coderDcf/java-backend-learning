@@ -98,6 +98,19 @@ public class EvaluationTraceService {
     }
 
     @Transactional
+    public void cancel(
+            EvaluationTraceContext trace,
+            String responseText,
+            TokenUsageDetails usage
+    ) {
+        record(trace, "TURN_CANCELLED", "output", "用户终止回答生成", Map.of(
+                "response", responseText,
+                "usage", usage == null ? Map.of() : usage
+        ), trace.elapsedMillis());
+        persist(trace, "CANCELLED", responseText, "用户终止回答生成", usage);
+    }
+
+    @Transactional
     public void fail(EvaluationTraceContext trace, Throwable error) {
         String message = error.getMessage() == null
                 ? error.getClass().getSimpleName()

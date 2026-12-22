@@ -2,8 +2,12 @@ package com.example.lesson01.agent.management;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+
+import java.util.List;
 
 public record UpdateAgentRequest(
         @NotBlank(message = "Agent 标识不能为空")
@@ -25,6 +29,12 @@ public record UpdateAgentRequest(
         @Size(max = 120, message = "模型名称不能超过 120 个字符")
         @Pattern(regexp = "[A-Za-z0-9._-]+", message = "模型名称格式不正确")
         String modelName,
+        @Min(value = AgentRagSettings.MIN_CONTEXT_TOKEN_BUDGET, message = "RAG 上下文预算不能小于 200 Token")
+        @Max(value = AgentRagSettings.MAX_CONTEXT_TOKEN_BUDGET, message = "RAG 上下文预算不能大于 8000 Token")
+        Integer ragContextTokenBudget,
+        List<Long> knowledgeBaseIds,
+        List<String> toolNames,
+        List<Long> skillIds,
         @NotNull(message = "Agent 状态不能为空")
         Boolean active
 ) {

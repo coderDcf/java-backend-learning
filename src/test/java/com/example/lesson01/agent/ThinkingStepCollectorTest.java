@@ -22,6 +22,7 @@ class ThinkingStepCollectorTest {
                 2,
                 "Gank",
                 "Gank 指突然支援某条兵线。",
+                12,
                 0.92
         )));
         collector.accept(AssistantReplyEvent.knowledge(

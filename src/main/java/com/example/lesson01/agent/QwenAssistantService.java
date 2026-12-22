@@ -2,12 +2,14 @@ package com.example.lesson01.agent;
 
 import com.example.lesson01.agent.history.ChatPromptMessage;
 import com.example.lesson01.agent.runtime.AgentRuntimeConfig;
+import com.example.lesson01.agent.skill.SkillPromptComposer;
 import com.example.lesson01.agent.tool.LocalToolRegistry;
 import com.example.lesson01.agent.tool.ToolCallEvent;
 import com.example.lesson01.agent.tool.ToolRunContext;
 import com.example.lesson01.evaluation.EvaluationTraceContext;
 import com.example.lesson01.evaluation.EvaluationTraceService;
 import com.example.lesson01.knowledge.KnowledgeProperties;
+import com.example.lesson01.knowledge.KnowledgeRelevanceRanker;
 import com.example.lesson01.knowledge.KnowledgeSearchResult;
 import com.example.lesson01.knowledge.KnowledgeService;
 import org.slf4j.Logger;
@@ -41,7 +43,11 @@ public class QwenAssistantService implements AssistantService {
     private final LocalToolRegistry localToolRegistry;
     private final KnowledgeService knowledgeService;
     private final KnowledgeProperties knowledgeProperties;
+    private final KnowledgeRetrievalGate knowledgeRetrievalGate;
+    private final KnowledgeContextBudgeter knowledgeContextBudgeter;
+    private final KnowledgeRelevanceRanker knowledgeRelevanceRanker;
     private final EvaluationTraceService evaluationTraceService;
+    private final SkillPromptComposer skillPromptComposer;
 
     public QwenAssistantService(
             ChatClient.Builder chatClientBuilder,
@@ -49,14 +55,21 @@ public class QwenAssistantService implements AssistantService {
             LocalToolRegistry localToolRegistry,
             KnowledgeService knowledgeService,
             KnowledgeProperties knowledgeProperties,
-            EvaluationTraceService evaluationTraceService
+            KnowledgeRetrievalGate knowledgeRetrievalGate,
+            KnowledgeContextBudgeter knowledgeContextBudgeter,
+            EvaluationTraceService evaluationTraceService,
+            SkillPromptComposer skillPromptComposer
     ) {
         this.chatClient = chatClientBuilder.build();
         this.properties = properties;
         this.localToolRegistry = localToolRegistry;
         this.knowledgeService = knowledgeService;
         this.knowledgeProperties = knowledgeProperties;
+        this.knowledgeRetrievalGate = knowledgeRetrievalGate;
+        this.knowledgeContextBudgeter = knowledgeContextBudgeter;
+        this.knowledgeRelevanceRanker = new KnowledgeRelevanceRanker(knowledgeProperties.relevance());
         this.evaluationTraceService = evaluationTraceService;
+        this.skillPromptComposer = skillPromptComposer;
     }
 
     @Override
@@ -76,17 +89,40 @@ public class QwenAssistantService implements AssistantService {
             return streamModelReply(agent, sessionId, taskId, messages, List.of(), trace);
         }
 
+        List<Long> knowledgeBaseIds = agent.knowledgeBaseIds() == null
+                ? List.of()
+                : agent.knowledgeBaseIds();
+        KnowledgeRetrievalGate.Decision retrievalDecision = knowledgeRetrievalGate.decide(
+                knowledgeBaseIds,
+                query
+        );
+        if (!retrievalDecision.shouldRetrieve()) {
+            evaluationTraceService.record(
+                    trace,
+                    "KNOWLEDGE_SKIPPED",
+                    "knowledge",
+                    "规则 Gate 跳过知识库检索",
+                    Map.of(
+                            "query", query,
+                            "reason", retrievalDecision.reason(),
+                            "knowledgeBaseIds", knowledgeBaseIds
+                    )
+            );
+            return streamModelReply(agent, sessionId, taskId, messages, List.of(), trace);
+        }
+
         KnowledgeTraceDetails started = KnowledgeTraceDetails.started("knowledge-1", query);
         evaluationTraceService.record(trace, "KNOWLEDGE_QUERY", "knowledge", "发起知识库检索", Map.of(
                 "query", query,
+                "gateReason", retrievalDecision.reason(),
                 "topK", knowledgeProperties.topK(),
                 "similarityThreshold", knowledgeProperties.similarityThreshold(),
-                "maxResultsForPrompt", 4
+                "contextTokenBudget", agent.ragContextTokenBudget()
         ));
         return Flux.concat(
                 Flux.just(AssistantReplyEvent.knowledge("knowledge.started", started)),
                 Flux.defer(() -> {
-                    KnowledgeRetrieval retrieval = retrieveKnowledge(query, trace, started);
+                    KnowledgeRetrieval retrieval = retrieveKnowledge(agent, query, trace, started);
                     Flux<AssistantReplyEvent> resultEvents = Flux.concat(
                             Flux.fromIterable(retrieval.citations()).map(AssistantReplyEvent::citation),
                             Flux.just(AssistantReplyEvent.knowledge(
@@ -120,14 +156,14 @@ public class QwenAssistantService implements AssistantService {
             EvaluationTraceContext trace
     ) {
         List<Message> promptMessages = buildPromptMessages(messages, citations);
-        String systemPrompt = agent.systemPrompt();
+        String systemPrompt = skillPromptComposer.compose(agent.systemPrompt(), agent.skills());
         String model = agent.modelName();
         evaluationTraceService.record(
                 trace,
                 "MODEL_REQUEST",
                 "model",
                 "发送模型请求",
-                modelRequestPayload(systemPrompt, model, promptMessages)
+                modelRequestPayload(agent, systemPrompt, model, promptMessages)
         );
 
         Sinks.Many<AssistantReplyEvent> toolEvents = Sinks.many().replay().all();
@@ -147,10 +183,16 @@ public class QwenAssistantService implements AssistantService {
                         .model(model)
                         .streamUsage(true)
                         .build())
-                .toolCallbacks(localToolRegistry.callbacks())
+                .toolCallbacks(localToolRegistry.callbacks(agent.toolNames()))
                 .toolContext(Map.of(ToolRunContext.CONTEXT_KEY, toolRunContext))
                 .stream()
                 .chatResponse()
+                .doOnCancel(() -> LOGGER.info(
+                        "已取消上游模型请求: agentId={}, sessionId={}, taskId={}",
+                        agent.id(),
+                        sessionId,
+                        taskId
+                ))
                 .doOnNext(response -> {
                     int chunkIndex = responseChunkIndex.incrementAndGet();
                     evaluationTraceService.record(
@@ -236,22 +278,42 @@ public class QwenAssistantService implements AssistantService {
     }
 
     private KnowledgeRetrieval retrieveKnowledge(
+            AgentRuntimeConfig agent,
             String query,
             EvaluationTraceContext trace,
             KnowledgeTraceDetails started
     ) {
         long startedAt = System.nanoTime();
         try {
-            List<KnowledgeSearchResult> results = knowledgeService.searchDefault(query)
-                    .stream()
-                    .limit(4)
-                    .toList();
+            List<KnowledgeSearchResult> candidates = knowledgeService.searchBound(
+                            agent.knowledgeBaseIds(),
+                            query
+                    );
+            KnowledgeRelevanceRanker.Assessment relevance = knowledgeRelevanceRanker.assess(
+                    query,
+                    candidates
+            );
+            KnowledgeContextBudgeter.Selection selection = knowledgeContextBudgeter.select(
+                    relevance.accepted(),
+                    agent.ragContextTokenBudget()
+            );
+            List<KnowledgeSearchResult> results = selection.citations();
             evaluationTraceService.record(
                     trace,
                     "KNOWLEDGE_RESULT",
                     "knowledge",
                     "知识库返回 " + results.size() + " 个片段",
-                    Map.of("query", query, "count", results.size(), "results", results),
+                    Map.of(
+                            "query", query,
+                            "knowledgeBaseIds", agent.knowledgeBaseIds(),
+                            "candidateCount", candidates.size(),
+                            "relevantCount", relevance.accepted().size(),
+                            "count", results.size(),
+                            "contextTokenBudget", agent.ragContextTokenBudget(),
+                            "contextEstimatedTokens", selection.estimatedTokens(),
+                            "relevance", relevance.traceDetails(),
+                            "results", results
+                    ),
                     elapsedMillis(startedAt)
             );
             return new KnowledgeRetrieval(
@@ -290,6 +352,7 @@ public class QwenAssistantService implements AssistantService {
     }
 
     private Map<String, Object> modelRequestPayload(
+            AgentRuntimeConfig agent,
             String systemPrompt,
             String model,
             List<Message> promptMessages
@@ -308,8 +371,14 @@ public class QwenAssistantService implements AssistantService {
         payload.put("stream", true);
         payload.put("streamUsage", true);
         payload.put("system", systemPrompt);
+        payload.put("skills", agent.skills().stream().map(skill -> Map.of(
+                "id", skill.id(),
+                "key", skill.key(),
+                "name", skill.name(),
+                "priority", skill.priority()
+        )).toList());
         payload.put("messages", messagePayloads);
-        payload.put("tools", localToolRegistry.definitions());
+        payload.put("tools", localToolRegistry.definitions(agent.toolNames()));
         return payload;
     }
 
@@ -338,21 +407,11 @@ public class QwenAssistantService implements AssistantService {
                     .map(ChatPromptMessage::content)
                     .findFirst()
                     .orElse("");
-            promptMessages.set(lastUserIndex, new UserMessage(original + knowledgeContext(citations)));
+            promptMessages.set(lastUserIndex, new UserMessage(
+                    original + knowledgeContextBudgeter.render(citations)
+            ));
         }
         return promptMessages;
-    }
-
-    private String knowledgeContext(List<KnowledgeSearchResult> citations) {
-        StringBuilder context = new StringBuilder("\n\n[知识库参考资料]\n");
-        context.append("请只选用与问题相关的片段，并在使用资料的结论后标注对应的 [序号]。\n");
-        for (int index = 0; index < citations.size(); index++) {
-            KnowledgeSearchResult citation = citations.get(index);
-            context.append('[').append(index + 1).append("] 来源：")
-                    .append(citation.fileName()).append('\n')
-                    .append(citation.excerpt()).append("\n\n");
-        }
-        return context.toString();
     }
 
     private record KnowledgeRetrieval(

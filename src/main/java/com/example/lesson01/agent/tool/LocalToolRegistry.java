@@ -5,7 +5,9 @@ import org.springframework.ai.tool.ToolCallback;
 import org.springframework.stereotype.Component;
 
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.List;
+import java.util.Set;
 
 @Component
 public class LocalToolRegistry {
@@ -22,8 +24,23 @@ public class LocalToolRegistry {
         return callbacks;
     }
 
-    public List<ToolDefinitionDetails> definitions() {
+    public List<ToolCallback> callbacks(Collection<String> allowedToolNames) {
+        Set<String> allowed = Set.copyOf(allowedToolNames);
         return callbacks.stream()
+                .filter(callback -> allowed.contains(callback.getToolDefinition().name()))
+                .toList();
+    }
+
+    public List<ToolDefinitionDetails> definitions() {
+        return definitions(callbacks);
+    }
+
+    public List<ToolDefinitionDetails> definitions(Collection<String> allowedToolNames) {
+        return definitions(callbacks(allowedToolNames));
+    }
+
+    private List<ToolDefinitionDetails> definitions(List<ToolCallback> selectedCallbacks) {
+        return selectedCallbacks.stream()
                 .map(ToolCallback::getToolDefinition)
                 .map(definition -> new ToolDefinitionDetails(
                         definition.name(),

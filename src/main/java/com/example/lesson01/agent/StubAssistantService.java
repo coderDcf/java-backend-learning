@@ -55,12 +55,14 @@ public class StubAssistantService implements AssistantService {
                 "model", "stub",
                 "stream", true,
                 "messages", messages,
-                "tools", localToolRegistry.definitions()
+                "skills", agent.skills(),
+                "tools", localToolRegistry.definitions(agent.toolNames())
         ));
         String position = findPosition(message);
-        if (position != null) {
+        if (position != null && agent.toolNames().contains("get_lol_position_guide")) {
             return traceReply(toolReply(
                     agent.id(),
+                    agent.toolNames(),
                     sessionId,
                     taskId,
                     "get_lol_position_guide",
@@ -71,9 +73,10 @@ public class StubAssistantService implements AssistantService {
             ), trace);
         }
         String phase = findPhase(message);
-        if (phase != null) {
+        if (phase != null && agent.toolNames().contains("get_lol_match_phase_guide")) {
             return traceReply(toolReply(
                     agent.id(),
+                    agent.toolNames(),
                     sessionId,
                     taskId,
                     "get_lol_match_phase_guide",
@@ -83,9 +86,10 @@ public class StubAssistantService implements AssistantService {
             ), trace);
         }
         String term = findTerm(message);
-        if (term != null) {
+        if (term != null && agent.toolNames().contains("explain_lol_term")) {
             return traceReply(toolReply(
                     agent.id(),
+                    agent.toolNames(),
                     sessionId,
                     taskId,
                     "explain_lol_term",
@@ -94,9 +98,10 @@ public class StubAssistantService implements AssistantService {
                             + "例如：" + result.path("example").asText()
             ), trace);
         }
-        if (isGameOverviewQuestion(message)) {
+        if (isGameOverviewQuestion(message) && agent.toolNames().contains("get_league_of_legends_overview")) {
             return traceReply(toolReply(
                     agent.id(),
+                    agent.toolNames(),
                     sessionId,
                     taskId,
                     "get_league_of_legends_overview",
@@ -120,6 +125,7 @@ public class StubAssistantService implements AssistantService {
 
     private Flux<AssistantReplyEvent> toolReply(
             long agentId,
+            List<String> allowedToolNames,
             String sessionId,
             String taskId,
             String toolName,
@@ -134,7 +140,7 @@ public class StubAssistantService implements AssistantService {
                     taskId,
                     event -> events.add(toAssistantEvent(event))
             );
-            ToolCallback callback = localToolRegistry.callbacks().stream()
+            ToolCallback callback = localToolRegistry.callbacks(allowedToolNames).stream()
                     .filter(tool -> toolName.equals(tool.getToolDefinition().name()))
                     .findFirst()
                     .orElseThrow();

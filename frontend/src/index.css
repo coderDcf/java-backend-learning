@@ -6,7 +6,17 @@
   text-rendering: optimizeLegibility;
 }
 
-* { box-sizing: border-box; }
+* {
+  box-sizing: border-box;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+*::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
+}
 
 body {
   margin: 0;
@@ -196,6 +206,7 @@ body {
 }
 .history-panel-row:hover { background: #171c24; }
 .history-panel-row.is-active { background: #192236; }
+.history-panel-row.is-loading { background: #172033; }
 .history-panel-row.is-active::before {
   position: absolute;
   inset: 12px auto 12px 0;
@@ -218,6 +229,7 @@ body {
 }
 .history-panel-open:focus-visible { outline: 2px solid #5f8bff; outline-offset: -2px; }
 .history-panel-open:disabled { cursor: wait; opacity: .68; }
+.history-panel-row.is-loading .history-panel-open:disabled { opacity: 1; }
 .history-panel-row-main { min-width: 0; display: flex; flex-direction: column; gap: 5px; }
 .history-panel-row-title,
 .history-panel-row-preview {
@@ -227,7 +239,14 @@ body {
 }
 .history-panel-row-title { color: #e5eaf1; font-size: 13px; font-weight: 600; }
 .history-panel-row-title .ant-spin { margin-right: 6px; }
+.history-panel-row-title > .anticon {
+  margin-right: 6px;
+  color: #73a1ff;
+  font-size: 12px;
+}
 .history-panel-row-preview { color: #727d8d; font-size: 11px; }
+.history-panel-row.is-loading .history-panel-row-preview,
+.history-panel-row.is-loading .history-panel-row-time { color: #86aaf4; }
 .history-panel-row-time { padding-top: 2px; color: #657080; font-size: 10px; font-variant-numeric: tabular-nums; }
 .history-delete-button {
   width: 28px !important;
@@ -278,8 +297,10 @@ body {
 }
 .chat-agent-select .ant-select-arrow { color: #778293; }
 .assistant-online { display: flex; align-items: center; gap: 6px; color: #778293; font-size: 11px; }
-.assistant-online > span { width: 7px; height: 7px; background: #32b477; border-radius: 50%; }
-.assistant-online.is-offline > span { background: #697483; }
+.assistant-status-dot { width: 7px; height: 7px; background: #32b477; border-radius: 50%; }
+.assistant-online.is-offline .assistant-status-dot { background: #697483; }
+.assistant-online.is-working { color: #9ab8f7; }
+.assistant-online.is-working > .anticon { color: #73a1ff; font-size: 12px; }
 
 .chat-glow-cursor,
 .chat-glow-cursor > .glow-cursor__content,
@@ -288,7 +309,7 @@ body {
   height: 100%;
 }
 .chat-glow-cursor { min-width: 0; flex: 1; overflow: hidden; }
-.chat-glow-layout { display: flex; flex-direction: column; }
+.chat-glow-layout { position: relative; display: flex; flex-direction: column; }
 
 .chat-canvas {
   width: min(880px, calc(100% - 48px));
@@ -300,6 +321,27 @@ body {
   padding: 44px 0 32px;
   overflow-y: auto;
   scrollbar-color: #343d49 transparent;
+}
+
+.chat-scroll-bottom {
+  position: absolute;
+  right: max(24px, calc((100% - 820px) / 2));
+  bottom: 190px;
+  z-index: 8;
+  width: 38px !important;
+  min-width: 38px !important;
+  height: 38px !important;
+  color: #dbe5f2 !important;
+  background: #181d25 !important;
+  border-color: #3a4452 !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .34);
+}
+
+.chat-scroll-bottom:hover,
+.chat-scroll-bottom:focus-visible {
+  color: #fff !important;
+  background: #202733 !important;
+  border-color: #6f96eb !important;
 }
 
 .chat-welcome {
@@ -483,6 +525,28 @@ body {
 }
 .message-token-usage::before { content: "·"; color: #4e5968; }
 .message-token-usage > span { color: #626e7e; }
+.message-cancelled {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 10px;
+  padding: 3px 7px;
+  color: #aab4c2 !important;
+  background: #171b22;
+  border: 1px solid #353d49;
+  border-radius: 4px;
+  font-size: 11px;
+}
+.message-generation-status {
+  min-height: 26px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  color: #8fb0f4;
+  font-size: 12px;
+}
+.message-generation-status > .anticon { color: #73a1ff; }
+.message-generation-status .ant-typography { color: #9eb8ec !important; font-size: 12px; }
 .message-copy-button {
   width: 24px !important;
   height: 24px !important;
@@ -1061,8 +1125,13 @@ body {
   flex-direction: column;
   gap: 12px;
 }
-.agent-editor-modal .ant-modal-body { padding-top: 12px; }
+.agent-editor-modal .ant-modal-body {
+  max-height: calc(100vh - 190px);
+  padding-top: 12px;
+  overflow-y: auto;
+}
 .agent-editor-modal .ant-form-item { margin-bottom: 18px; }
+.agent-editor-modal .ant-input-number-group-wrapper { width: 100%; }
 .agent-form-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1070,6 +1139,104 @@ body {
 }
 .agent-form-grid-compact { grid-template-columns: minmax(0, 1fr) 150px; }
 .agent-form-grid-compact .ant-form-item:last-child .ant-form-item-control-input { min-height: 32px; }
+
+.skill-management {
+  min-height: 100vh;
+  background: #f5f5f5;
+}
+.skill-page-header {
+  min-height: 108px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 28px clamp(24px, 4vw, 56px) 18px;
+}
+.skill-page-header h2 { margin: 4px 0 0 !important; font-size: 27px !important; }
+.skill-management-content { padding: 0 clamp(24px, 4vw, 56px) 48px; }
+.skill-alert { margin-bottom: 16px; }
+.skill-toolbar {
+  min-height: 58px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+.skill-toolbar > .ant-input-affix-wrapper { width: min(390px, 100%); }
+.skill-table-shell {
+  overflow: hidden;
+  background: #fff;
+  border: 1px solid #e3e6ea;
+  border-radius: 6px;
+}
+.skill-table-shell .ant-table-tbody > tr > td { padding-block: 15px; vertical-align: middle; }
+.skill-name-cell {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr);
+  align-items: start;
+  gap: 11px;
+}
+.skill-row-icon {
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  color: #7a4b16;
+  background: #fff7e8;
+  border: 1px solid #f2d7aa;
+  border-radius: 5px;
+  font-size: 17px;
+}
+.skill-name-cell > div { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.skill-name-cell > div > .ant-typography {
+  max-width: 60ch;
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.skill-invocation-summary,
+.skill-invocation-agent,
+.skill-invocation-task {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.skill-invocation-summary .ant-typography:last-child,
+.skill-invocation-agent .ant-typography:last-child,
+.skill-invocation-task .ant-typography { font-size: 11px; }
+.skill-invocation-task .ant-typography {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.skill-loading {
+  min-height: 300px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 12px;
+}
+.skill-editor-modal .ant-modal-body {
+  max-height: calc(100vh - 190px);
+  padding-top: 12px;
+  overflow-y: auto;
+}
+.skill-editor-modal .ant-form-item { margin-bottom: 18px; }
+.skill-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.skill-form-grid-compact { grid-template-columns: minmax(0, 1fr) 150px; }
+.skill-form-grid .ant-input-number { width: 100%; }
+.skill-invocation-drawer .ant-drawer-body { padding: 16px; }
+.skill-invocation-alert { margin-bottom: 14px; }
 
 .tool-catalog {
   min-height: 100vh;
@@ -1718,6 +1885,7 @@ body {
 }
 .evaluation-run-status.is-completed { background: #31a36e; }
 .evaluation-run-status.is-failed { background: #d94b4b; }
+.evaluation-run-status.is-cancelled { background: #8a94a3; }
 .evaluation-run-copy { min-width: 0; display: flex; flex-direction: column; gap: 5px; }
 .evaluation-run-copy > span:first-child {
   display: -webkit-box;
@@ -1900,6 +2068,7 @@ body {
 .evaluation-event.is-tool .evaluation-event-icon { color: #6750a4; background: #f4f0fc; border-color: #d9cfee; }
 .evaluation-event.is-success .evaluation-event-icon { color: #23764e; background: #edf8f2; border-color: #c9e6d6; }
 .evaluation-event.is-error .evaluation-event-icon { color: #c33b3b; background: #fff1f0; border-color: #f0c8c5; }
+.evaluation-event.is-cancelled .evaluation-event-icon { color: #596675; background: #f0f2f5; border-color: #d7dce2; }
 .evaluation-event-main { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 .evaluation-event-main > span:first-child { min-width: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
 .evaluation-event-main strong { color: #303842; font-size: 12px; line-height: 1.45; }
@@ -2241,6 +2410,7 @@ body {
   .mobile-brand { display: flex; align-items: center; gap: 9px; }
   .mobile-brand .brand-mark { width: 32px; height: 32px; }
   .agent-management { min-height: calc(100vh - 58px); }
+  .skill-management { min-height: calc(100vh - 58px); }
   .tool-catalog { min-height: calc(100vh - 58px); }
   .knowledge-manager { min-height: calc(100vh - 58px); }
   .database-browser { min-height: calc(100vh - 58px); }
@@ -2260,9 +2430,11 @@ body {
   .database-directory { display: none; }
   .database-definition { min-height: 540px; }
   .agent-page-header { min-height: 98px; padding: 22px 20px 16px; }
+  .skill-page-header { min-height: 98px; padding: 22px 20px 16px; }
   .tool-page-header { min-height: 98px; padding: 22px 20px 16px; }
   .knowledge-page-header { min-height: 98px; padding: 22px 20px 16px; }
   .agent-management-content { padding: 0 20px 40px; }
+  .skill-management-content { padding: 0 20px 40px; }
   .tool-catalog-content { padding: 0 20px 40px; }
   .knowledge-content { padding: 0 20px 40px; }
   .chat-canvas,
@@ -2280,6 +2452,10 @@ body {
 
 @media (max-width: 560px) {
   .mobile-nav { padding-inline: 16px; }
+  .agent-editor-modal { top: 8px; padding-bottom: 8px; }
+  .agent-editor-modal .ant-modal-body { max-height: calc(100vh - 145px); }
+  .skill-editor-modal { top: 8px; padding-bottom: 8px; }
+  .skill-editor-modal .ant-modal-body { max-height: calc(100vh - 145px); }
   .agent-page-header {
     min-height: 0;
     align-items: flex-start;
@@ -2287,6 +2463,13 @@ body {
     padding: 20px 16px 16px;
   }
   .agent-page-header h2 { font-size: 23px !important; }
+  .skill-page-header {
+    min-height: 0;
+    align-items: flex-start;
+    flex-direction: column;
+    padding: 20px 16px 16px;
+  }
+  .skill-page-header h2 { font-size: 23px !important; }
   .tool-page-header {
     min-height: 0;
     align-items: flex-start;
@@ -2320,16 +2503,25 @@ body {
   .evaluation-page-header .ant-btn { align-self: flex-start; }
   .database-page-header .ant-btn { align-self: flex-start; }
   .agent-page-header > .ant-space { width: 100%; }
+  .skill-page-header > .ant-space { width: 100%; }
   .tool-page-header > .ant-btn { width: 100%; }
   .knowledge-page-header > .ant-space { width: 100%; }
   .knowledge-page-header > .ant-space > .ant-space-item { flex: 1; }
   .knowledge-page-header > .ant-space .ant-btn { width: 100%; }
   .agent-page-header > .ant-space > .ant-space-item { flex: 1; }
+  .skill-page-header > .ant-space > .ant-space-item { flex: 1; }
   .agent-page-header > .ant-space .ant-btn { width: 100%; }
+  .skill-page-header > .ant-space .ant-btn { width: 100%; }
   .agent-management-content { padding: 0 16px 32px; }
+  .skill-management-content { padding: 0 16px 32px; }
   .agent-toolbar { align-items: stretch; flex-direction: column; padding-top: 4px; }
   .agent-toolbar > .ant-input-affix-wrapper,
   .agent-toolbar > .ant-segmented { width: 100%; }
+  .skill-toolbar { align-items: stretch; flex-direction: column; padding-top: 4px; }
+  .skill-toolbar > .ant-input-affix-wrapper,
+  .skill-toolbar > .ant-segmented { width: 100%; }
+  .skill-form-grid,
+  .skill-form-grid-compact { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .agent-form-grid,
   .agent-form-grid-compact { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .tool-catalog-content { padding: 0 16px 32px; }
@@ -2401,6 +2593,7 @@ body {
   }
   .tool-parameter-row > .ant-typography:last-child { grid-column: 1 / -1; }
   .chat-agent-select { width: min(160px, 40vw); }
+  .chat-scroll-bottom { right: 20px; bottom: 194px; }
   .chat-canvas {
     width: calc(100% - 32px);
     align-items: flex-start;

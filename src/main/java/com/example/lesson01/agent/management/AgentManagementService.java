@@ -1,20 +1,31 @@
 package com.example.lesson01.agent.management;
 
 import com.example.lesson01.web.ApiNotFoundException;
+import com.example.lesson01.agent.tool.LocalToolRegistry;
+import com.example.lesson01.agent.skill.SkillService;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Set;
 
 @Service
 public class AgentManagementService {
     private static final String DEFAULT_AGENT_SLUG = "java-learning-assistant";
 
     private final AgentRepository repository;
+    private final LocalToolRegistry localToolRegistry;
+    private final SkillService skillService;
 
-    public AgentManagementService(AgentRepository repository) {
+    public AgentManagementService(
+            AgentRepository repository,
+            LocalToolRegistry localToolRegistry,
+            SkillService skillService
+    ) {
         this.repository = repository;
+        this.localToolRegistry = localToolRegistry;
+        this.skillService = skillService;
     }
 
     public List<AgentDetails> list() {
@@ -29,6 +40,10 @@ public class AgentManagementService {
     @Transactional
     public AgentDetails create(CreateAgentRequest request) {
         String slug = request.slug().strip();
+        List<Long> knowledgeBaseIds = normalizeKnowledgeBaseIds(request.knowledgeBaseIds());
+        List<String> toolNames = normalizeToolNames(request.toolNames());
+        List<Long> skillIds = normalizeIds(request.skillIds());
+        validateBindings(knowledgeBaseIds, toolNames, skillIds);
         requireUniqueSlug(slug, null);
         try {
             long id = repository.insert(
@@ -37,8 +52,12 @@ public class AgentManagementService {
                     normalizeNullable(request.description()),
                     request.systemPrompt().strip(),
                     request.modelName().strip(),
+                    request.ragContextTokenBudget() == null
+                            ? AgentRagSettings.DEFAULT_CONTEXT_TOKEN_BUDGET
+                            : request.ragContextTokenBudget(),
                     request.active()
             );
+            repository.replaceBindings(id, knowledgeBaseIds, toolNames, skillIds);
             return get(id);
         }
         catch (DuplicateKeyException exception) {
@@ -48,8 +67,12 @@ public class AgentManagementService {
 
     @Transactional
     public AgentDetails update(long id, UpdateAgentRequest request) {
-        get(id);
+        AgentDetails existing = get(id);
         String slug = request.slug().strip();
+        List<Long> knowledgeBaseIds = normalizeKnowledgeBaseIds(request.knowledgeBaseIds());
+        List<String> toolNames = normalizeToolNames(request.toolNames());
+        List<Long> skillIds = normalizeIds(request.skillIds());
+        validateBindings(knowledgeBaseIds, toolNames, skillIds);
         requireUniqueSlug(slug, id);
         try {
             repository.update(
@@ -59,8 +82,12 @@ public class AgentManagementService {
                     normalizeNullable(request.description()),
                     request.systemPrompt().strip(),
                     request.modelName().strip(),
+                    request.ragContextTokenBudget() == null
+                            ? existing.ragContextTokenBudget()
+                            : request.ragContextTokenBudget(),
                     request.active()
             );
+            repository.replaceBindings(id, knowledgeBaseIds, toolNames, skillIds);
             return get(id);
         }
         catch (DuplicateKeyException exception) {
@@ -98,5 +125,52 @@ public class AgentManagementService {
             return null;
         }
         return value.strip();
+    }
+
+    private List<Long> normalizeKnowledgeBaseIds(List<Long> values) {
+        return normalizeIds(values);
+    }
+
+    private List<Long> normalizeIds(List<Long> values) {
+        if (values == null) {
+            return List.of();
+        }
+        return values.stream().filter(value -> value != null).distinct().toList();
+    }
+
+    private List<String> normalizeToolNames(List<String> values) {
+        if (values == null) {
+            return List.of();
+        }
+        return values.stream()
+                .filter(value -> value != null && !value.isBlank())
+                .map(String::strip)
+                .distinct()
+                .toList();
+    }
+
+    private void validateBindings(
+            List<Long> knowledgeBaseIds,
+            List<String> toolNames,
+            List<Long> skillIds
+    ) {
+        Set<Long> availableKnowledgeBaseIds = Set.copyOf(repository.activeKnowledgeBaseIds());
+        List<Long> unknownKnowledgeBases = knowledgeBaseIds.stream()
+                .filter(id -> !availableKnowledgeBaseIds.contains(id))
+                .toList();
+        if (!unknownKnowledgeBases.isEmpty()) {
+            throw new IllegalArgumentException("知识库不存在或已停用: " + unknownKnowledgeBases);
+        }
+
+        Set<String> availableToolNames = localToolRegistry.definitions().stream()
+                .map(definition -> definition.name())
+                .collect(java.util.stream.Collectors.toSet());
+        List<String> unknownTools = toolNames.stream()
+                .filter(name -> !availableToolNames.contains(name))
+                .toList();
+        if (!unknownTools.isEmpty()) {
+            throw new IllegalArgumentException("工具不存在: " + unknownTools);
+        }
+        skillService.validateBindingIds(skillIds);
     }
 }

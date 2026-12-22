@@ -11,9 +11,30 @@ public record KnowledgeProperties(
         int maxNumChunks,
         int topK,
         double similarityThreshold,
+        Relevance relevance,
         Embedding embedding,
         Qdrant qdrant
 ) {
+    public KnowledgeProperties {
+        if (relevance == null) {
+            relevance = Relevance.defaults();
+        }
+    }
+
+    public record Relevance(
+            double vectorWeight,
+            double lexicalWeight,
+            double strongVectorThreshold,
+            double minLexicalScore,
+            double minFinalScore,
+            double minTopScoreGap,
+            double weakAmbiguityCeiling
+    ) {
+        public static Relevance defaults() {
+            return new Relevance(0.75, 0.25, 0.72, 0.08, 0.46, 0.02, 0.52);
+        }
+    }
+
     public record Embedding(
             String apiKey,
             String baseUrl,

@@ -7,6 +7,10 @@ export interface AgentDetails {
   description: string | null
   systemPrompt: string
   modelName: string
+  ragContextTokenBudget: number
+  knowledgeBaseIds: number[]
+  toolNames: string[]
+  skillIds: number[]
   active: boolean
   createdAt: string
   updatedAt: string
@@ -18,6 +22,10 @@ export interface AgentInput {
   description?: string | null
   systemPrompt: string
   modelName: string
+  ragContextTokenBudget: number
+  knowledgeBaseIds: number[]
+  toolNames: string[]
+  skillIds: number[]
   active: boolean
 }
 
