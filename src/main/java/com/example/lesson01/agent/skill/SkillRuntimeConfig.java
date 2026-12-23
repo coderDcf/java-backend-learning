@@ -6,6 +6,9 @@ public record SkillRuntimeConfig(
         String name,
         String description,
         String instructions,
-        int priority
+        int priority,
+        java.util.List<String> intentExamples,
+        java.util.List<String> requiredToolNames,
+        java.util.List<String> requiredMcpServerKeys
 ) {
 }

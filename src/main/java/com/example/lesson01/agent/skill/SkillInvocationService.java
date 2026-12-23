@@ -1,11 +1,13 @@
 package com.example.lesson01.agent.skill;
 
 import com.example.lesson01.agent.runtime.AgentRuntimeConfig;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.time.Duration;
 import java.util.List;
 
 @Service
@@ -17,24 +19,22 @@ public class SkillInvocationService {
     }
 
     @Transactional
-    public SkillInvocationBatch start(
+    public boolean activate(
             AgentRuntimeConfig agent,
+            SkillRuntimeConfig skill,
             String sessionId,
-            String taskId
+            String taskId,
+            String reason
     ) {
-        if (agent.skills().isEmpty()) {
-            return SkillInvocationBatch.empty(agent.id(), taskId);
-        }
-
         LocalDateTime startedAt = LocalDateTime.now();
-        long startedAtNanos = System.nanoTime();
-        for (SkillRuntimeConfig skill : agent.skills()) {
+        try {
             jdbcTemplate.update(
                     """
                     INSERT INTO skill_invocation (
                         skill_id, agent_id, session_id, task_id,
-                        skill_key, skill_name, model_name, status, started_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'RUNNING', ?)
+                        skill_key, skill_name, model_name, activation_source,
+                        activation_reason, status, started_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'MODEL_TOOL_CALL', ?, 'RUNNING', ?)
                     """,
                     skill.id(),
                     agent.id(),
@@ -43,33 +43,32 @@ public class SkillInvocationService {
                     skill.key(),
                     skill.name(),
                     agent.modelName(),
+                    limit(reason == null ? "模型按需激活" : reason, 500),
                     startedAt
             );
+            return true;
         }
-        return new SkillInvocationBatch(
-                agent.id(),
-                taskId,
-                startedAtNanos,
-                agent.skills().stream().map(SkillRuntimeConfig::id).toList()
-        );
+        catch (DuplicateKeyException ignored) {
+            return false;
+        }
     }
 
     @Transactional
-    public void complete(SkillInvocationBatch batch) {
-        finish(batch, "SUCCESS", null);
+    public void complete(long agentId, String taskId) {
+        finish(agentId, taskId, "SUCCESS", null);
     }
 
     @Transactional
-    public void fail(SkillInvocationBatch batch, Throwable error) {
+    public void fail(long agentId, String taskId, Throwable error) {
         String message = error.getMessage() == null
                 ? error.getClass().getSimpleName()
                 : error.getMessage();
-        finish(batch, "FAILED", limit(message, 1000));
+        finish(agentId, taskId, "FAILED", limit(message, 1000));
     }
 
     @Transactional
-    public void cancel(SkillInvocationBatch batch) {
-        finish(batch, "CANCELLED", "用户终止回答生成");
+    public void cancel(long agentId, String taskId) {
+        finish(agentId, taskId, "CANCELLED", "用户终止回答生成");
     }
 
     public List<SkillInvocationDetails> list(long skillId) {
@@ -78,6 +77,7 @@ public class SkillInvocationService {
                 SELECT invocation.id, invocation.skill_id, invocation.skill_key,
                        invocation.skill_name, invocation.agent_id, agent.name AS agent_name,
                        invocation.session_id, invocation.task_id, invocation.model_name,
+                       invocation.activation_source, invocation.activation_reason,
                        invocation.status, invocation.duration_ms, invocation.error_message,
                        invocation.started_at, invocation.completed_at
                 FROM skill_invocation invocation
@@ -96,6 +96,8 @@ public class SkillInvocationService {
                         resultSet.getString("session_id"),
                         resultSet.getString("task_id"),
                         resultSet.getString("model_name"),
+                        resultSet.getString("activation_source"),
+                        resultSet.getString("activation_reason"),
                         resultSet.getString("status"),
                         resultSet.getObject("duration_ms", Long.class),
                         resultSet.getString("error_message"),
@@ -106,23 +108,36 @@ public class SkillInvocationService {
         );
     }
 
-    private void finish(SkillInvocationBatch batch, String status, String errorMessage) {
-        if (batch == null || batch.isEmpty()) {
-            return;
-        }
-        long durationMs = Math.max(0, (System.nanoTime() - batch.startedAtNanos()) / 1_000_000);
-        jdbcTemplate.update(
+    private void finish(long agentId, String taskId, String status, String errorMessage) {
+        LocalDateTime completedAt = LocalDateTime.now();
+        List<RunningInvocation> invocations = jdbcTemplate.query(
                 """
-                UPDATE skill_invocation
-                SET status = ?, duration_ms = ?, error_message = ?, completed_at = CURRENT_TIMESTAMP(6)
+                SELECT id, started_at
+                FROM skill_invocation
                 WHERE agent_id = ? AND task_id = ? AND status = 'RUNNING'
                 """,
-                status,
-                durationMs,
-                errorMessage,
-                batch.agentId(),
-                batch.taskId()
+                (resultSet, rowNumber) -> new RunningInvocation(
+                        resultSet.getLong("id"),
+                        toLocalDateTime(resultSet.getTimestamp("started_at"))
+                ),
+                agentId,
+                taskId
         );
+        for (RunningInvocation invocation : invocations) {
+            long durationMs = Math.max(0, Duration.between(invocation.startedAt(), completedAt).toMillis());
+            jdbcTemplate.update(
+                    """
+                    UPDATE skill_invocation
+                    SET status = ?, duration_ms = ?, error_message = ?, completed_at = ?
+                    WHERE id = ? AND status = 'RUNNING'
+                    """,
+                    status,
+                    durationMs,
+                    errorMessage,
+                    completedAt,
+                    invocation.id()
+            );
+        }
     }
 
     private String limit(String value, int maxLength) {
@@ -131,5 +146,8 @@ public class SkillInvocationService {
 
     private LocalDateTime toLocalDateTime(java.sql.Timestamp timestamp) {
         return timestamp == null ? null : timestamp.toLocalDateTime();
+    }
+
+    private record RunningInvocation(long id, LocalDateTime startedAt) {
     }
 }

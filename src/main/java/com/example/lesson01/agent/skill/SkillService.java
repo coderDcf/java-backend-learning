@@ -1,24 +1,35 @@
 package com.example.lesson01.agent.skill;
 
+import com.example.lesson01.agent.mcp.McpServerRegistry;
+import com.example.lesson01.agent.tool.LocalToolRegistry;
 import com.example.lesson01.web.ApiNotFoundException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @Service
 public class SkillService {
     private final SkillRepository repository;
     private final SkillInvocationService invocationService;
+    private final LocalToolRegistry localToolRegistry;
+    private final McpServerRegistry mcpServerRegistry;
 
     public SkillService(
             SkillRepository repository,
-            SkillInvocationService invocationService
+            SkillInvocationService invocationService,
+            LocalToolRegistry localToolRegistry,
+            McpServerRegistry mcpServerRegistry
     ) {
         this.repository = repository;
         this.invocationService = invocationService;
+        this.localToolRegistry = localToolRegistry;
+        this.mcpServerRegistry = mcpServerRegistry;
     }
 
     public List<SkillDetails> list() {
@@ -49,9 +60,45 @@ public class SkillService {
         }
     }
 
+    public void validateAgentBindings(
+            List<Long> skillIds,
+            List<String> toolNames,
+            List<String> mcpServerKeys
+    ) {
+        validateBindingIds(skillIds);
+        Map<Long, SkillRuntimeConfig> skillsById = repository.findByIds(skillIds).stream()
+                .collect(Collectors.toMap(SkillRuntimeConfig::id, Function.identity()));
+        for (Long skillId : skillIds) {
+            SkillRuntimeConfig skill = skillsById.get(skillId);
+            if (skill == null) {
+                continue;
+            }
+            List<String> missingTools = skill.requiredToolNames().stream()
+                    .filter(toolName -> !toolNames.contains(toolName))
+                    .toList();
+            if (!missingTools.isEmpty()) {
+                throw new IllegalArgumentException(
+                        "Skill " + skill.name() + " 缺少必需工具: " + missingTools
+                );
+            }
+            List<String> missingMcpServers = skill.requiredMcpServerKeys().stream()
+                    .filter(serverKey -> !mcpServerKeys.contains(serverKey))
+                    .toList();
+            if (!missingMcpServers.isEmpty()) {
+                throw new IllegalArgumentException(
+                        "Skill " + skill.name() + " 缺少必需 MCP 服务: " + missingMcpServers
+                );
+            }
+        }
+    }
+
     @Transactional
     public SkillDetails create(CreateSkillRequest request) {
         String key = request.key().strip();
+        List<String> intentExamples = normalize(request.intentExamples());
+        List<String> requiredToolNames = normalize(request.requiredToolNames());
+        List<String> requiredMcpServerKeys = normalize(request.requiredMcpServerKeys());
+        validateDependencies(requiredToolNames, requiredMcpServerKeys);
         requireUniqueKey(key, null);
         try {
             long id = repository.insert(
@@ -62,6 +109,7 @@ public class SkillService {
                     request.priority(),
                     request.active()
             );
+            repository.replaceRelations(id, intentExamples, requiredToolNames, requiredMcpServerKeys);
             return get(id);
         }
         catch (DuplicateKeyException exception) {
@@ -73,6 +121,11 @@ public class SkillService {
     public SkillDetails update(long id, UpdateSkillRequest request) {
         get(id);
         String key = request.key().strip();
+        List<String> intentExamples = normalize(request.intentExamples());
+        List<String> requiredToolNames = normalize(request.requiredToolNames());
+        List<String> requiredMcpServerKeys = normalize(request.requiredMcpServerKeys());
+        validateDependencies(requiredToolNames, requiredMcpServerKeys);
+        validateExistingAgentBindings(id, requiredToolNames, requiredMcpServerKeys);
         requireUniqueKey(key, id);
         try {
             repository.update(
@@ -84,6 +137,7 @@ public class SkillService {
                     request.priority(),
                     request.active()
             );
+            repository.replaceRelations(id, intentExamples, requiredToolNames, requiredMcpServerKeys);
             return get(id);
         }
         catch (DuplicateKeyException exception) {
@@ -114,5 +168,55 @@ public class SkillService {
         if (repository.keyExists(key, excludedId)) {
             throw new IllegalArgumentException("Skill 标识已存在: " + key);
         }
+    }
+
+    private void validateDependencies(
+            List<String> requiredToolNames,
+            List<String> requiredMcpServerKeys
+    ) {
+        Set<String> availableTools = localToolRegistry.definitions().stream()
+                .map(definition -> definition.name())
+                .collect(Collectors.toSet());
+        List<String> unknownTools = requiredToolNames.stream()
+                .filter(toolName -> !availableTools.contains(toolName))
+                .toList();
+        if (!unknownTools.isEmpty()) {
+            throw new IllegalArgumentException("Skill 依赖的工具不存在: " + unknownTools);
+        }
+        mcpServerRegistry.validateServerKeys(requiredMcpServerKeys);
+    }
+
+    private void validateExistingAgentBindings(
+            long skillId,
+            List<String> requiredToolNames,
+            List<String> requiredMcpServerKeys
+    ) {
+        for (String toolName : requiredToolNames) {
+            List<String> agents = repository.findBoundAgentsMissingTool(skillId, toolName);
+            if (!agents.isEmpty()) {
+                throw new IllegalStateException(
+                        "以下 Agent 尚未绑定 Skill 必需工具 " + toolName + ": " + agents
+                );
+            }
+        }
+        for (String serverKey : requiredMcpServerKeys) {
+            List<String> agents = repository.findBoundAgentsMissingMcpServer(skillId, serverKey);
+            if (!agents.isEmpty()) {
+                throw new IllegalStateException(
+                        "以下 Agent 尚未绑定 Skill 必需 MCP 服务 " + serverKey + ": " + agents
+                );
+            }
+        }
+    }
+
+    private List<String> normalize(List<String> values) {
+        if (values == null) {
+            return List.of();
+        }
+        return values.stream()
+                .filter(value -> value != null && !value.isBlank())
+                .map(String::strip)
+                .distinct()
+                .toList();
     }
 }

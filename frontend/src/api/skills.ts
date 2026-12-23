@@ -7,6 +7,9 @@ export interface SkillDetails {
   description: string
   instructions: string
   priority: number
+  intentExamples: string[]
+  requiredToolNames: string[]
+  requiredMcpServerKeys: string[]
   active: boolean
   agentCount: number
   invocationCount: number
@@ -25,6 +28,8 @@ export interface SkillInvocationDetails {
   sessionId: string
   taskId: string
   modelName: string
+  activationSource: 'MODEL_TOOL_CALL' | 'LEGACY_BOUND'
+  activationReason: string | null
   status: 'RUNNING' | 'SUCCESS' | 'FAILED' | 'CANCELLED'
   durationMs: number | null
   errorMessage: string | null
@@ -38,6 +43,9 @@ export interface SkillInput {
   description: string
   instructions: string
   priority: number
+  intentExamples: string[]
+  requiredToolNames: string[]
+  requiredMcpServerKeys: string[]
   active: boolean
 }
 

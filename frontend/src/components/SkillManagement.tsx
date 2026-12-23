@@ -11,6 +11,7 @@ import {
   Modal,
   Popconfirm,
   Segmented,
+  Select,
   Space,
   Spin,
   Switch,
@@ -40,6 +41,8 @@ import {
   type SkillInput,
   type SkillInvocationDetails,
 } from '../api/skills'
+import { getAvailableTools, type ToolDefinitionDetails } from '../api/tools'
+import { getMcpServers, type McpServerDetails } from '../api/mcpServers'
 
 const { Text, Title } = Typography
 const { TextArea } = Input
@@ -64,6 +67,9 @@ export function SkillManagement() {
   const [invocations, setInvocations] = useState<SkillInvocationDetails[]>([])
   const [invocationsLoading, setInvocationsLoading] = useState(false)
   const [invocationError, setInvocationError] = useState<string | null>(null)
+  const [availableTools, setAvailableTools] = useState<ToolDefinitionDetails[]>([])
+  const [availableMcpServers, setAvailableMcpServers] = useState<McpServerDetails[]>([])
+  const [dependenciesLoading, setDependenciesLoading] = useState(false)
 
   const loadSkills = useCallback(async (refresh = false) => {
     refresh ? setRefreshing(true) : setLoading(true)
@@ -91,6 +97,9 @@ export function SkillManagement() {
         description: editingSkill.description,
         instructions: editingSkill.instructions,
         priority: editingSkill.priority,
+        intentExamples: editingSkill.intentExamples,
+        requiredToolNames: editingSkill.requiredToolNames,
+        requiredMcpServerKeys: editingSkill.requiredMcpServerKeys,
         active: editingSkill.active,
       })
       return
@@ -102,9 +111,26 @@ export function SkillManagement() {
       description: '',
       instructions: '',
       priority: 100,
+      intentExamples: [],
+      requiredToolNames: [],
+      requiredMcpServerKeys: [],
       active: true,
     })
   }, [editingSkill, editorOpen, form])
+
+  useEffect(() => {
+    if (!editorOpen) return
+    setDependenciesLoading(true)
+    Promise.all([getAvailableTools(), getMcpServers()])
+      .then(([tools, mcpServers]) => {
+        setAvailableTools(tools)
+        setAvailableMcpServers(mcpServers)
+      })
+      .catch((loadError: unknown) => {
+        void message.error(loadError instanceof Error ? loadError.message : 'Skill 依赖选项加载失败')
+      })
+      .finally(() => setDependenciesLoading(false))
+  }, [editorOpen, message])
 
   const filteredSkills = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase()
@@ -422,11 +448,53 @@ export function SkillManagement() {
             <Input placeholder="说明这个 Skill 适合处理什么任务" />
           </Form.Item>
 
+          <Form.Item
+            label="意图示例"
+            name="intentExamples"
+            extra="输入用户可能提出的典型请求，回车添加"
+          >
+            <Select
+              mode="tags"
+              maxCount={20}
+              tokenSeparators={['\n']}
+              placeholder="例如：帮我审查这段代码"
+              options={[]}
+            />
+          </Form.Item>
+
+          <div className="skill-form-grid">
+            <Form.Item label="必需工具" name="requiredToolNames">
+              <Select
+                mode="multiple"
+                allowClear
+                loading={dependenciesLoading}
+                placeholder="选择激活该 Skill 所需的工具"
+                options={availableTools.map((tool) => ({
+                  value: tool.name,
+                  label: tool.name,
+                }))}
+              />
+            </Form.Item>
+            <Form.Item label="必需 MCP 服务" name="requiredMcpServerKeys">
+              <Select
+                mode="multiple"
+                allowClear
+                loading={dependenciesLoading}
+                placeholder="选择激活该 Skill 所需的 MCP"
+                options={availableMcpServers.map((server) => ({
+                  value: server.key,
+                  label: `${server.name} (${server.key})`,
+                  disabled: !server.enabled,
+                }))}
+              />
+            </Form.Item>
+          </div>
+
           <div className="skill-form-grid skill-form-grid-compact">
             <Form.Item
               label="优先级"
               name="priority"
-              extra="数值越小越先注入提示词"
+              extra="数值越小越先向模型展示"
               rules={[{ required: true, message: '请输入优先级' }]}
             >
               <InputNumber min={0} max={1000} precision={0} />
@@ -502,6 +570,9 @@ export function SkillManagement() {
                 <div className="skill-invocation-task">
                   <Text code>{invocation.taskId}</Text>
                   <Text type="secondary">会话 {invocation.sessionId}</Text>
+                  {invocation.activationReason && (
+                    <Text type="secondary">触发原因：{invocation.activationReason}</Text>
+                  )}
                   {invocation.errorMessage && <Text type="danger">{invocation.errorMessage}</Text>}
                 </div>
               ),

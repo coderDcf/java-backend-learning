@@ -13,7 +13,6 @@ import com.example.lesson01.agent.history.StoredChatMessage;
 import com.example.lesson01.agent.runtime.ActiveGenerationRegistry;
 import com.example.lesson01.agent.runtime.AgentRuntimeConfig;
 import com.example.lesson01.agent.runtime.AgentRuntimeService;
-import com.example.lesson01.agent.skill.SkillInvocationBatch;
 import com.example.lesson01.agent.skill.SkillInvocationService;
 import com.example.lesson01.agent.tool.AgentToolRegistry;
 import com.example.lesson01.agent.tool.ToolDefinitionDetails;
@@ -191,11 +190,6 @@ public class AssistantController {
                 request.sessionId(),
                 request.taskId()
         );
-        SkillInvocationBatch skillInvocations = startSkillInvocations(
-                agent,
-                request.sessionId(),
-                request.taskId()
-        );
         StringBuilder assistantContent = new StringBuilder();
         StringBuilder reasoningContent = new StringBuilder();
         ThinkingStepCollector thinkingSteps = new ThinkingStepCollector();
@@ -258,7 +252,7 @@ public class AssistantController {
                             assistantContent.toString(),
                             tokenUsage.get()
                     );
-                    completeSkillInvocations(skillInvocations);
+                    completeSkillInvocations(agentId, request.taskId());
                     terminalPersisted.set(true);
                     return Flux.just(
                             event(
@@ -282,7 +276,7 @@ public class AssistantController {
                     LOGGER.warn("对话处理失败", error);
                     if (terminalPersisted.compareAndSet(false, true)) {
                         persistEvaluationFailure(evaluationTrace, error);
-                        failSkillInvocations(skillInvocations, error);
+                        failSkillInvocations(agentId, request.taskId(), error);
                     }
                     return Flux.just(event(
                             "error",
@@ -317,7 +311,7 @@ public class AssistantController {
                                     assistantContent.toString(),
                                     tokenUsage.get()
                             );
-                            cancelSkillInvocations(skillInvocations);
+                            cancelSkillInvocations(agentId, request.taskId());
                         }
                     }
                     finally {
@@ -425,41 +419,27 @@ public class AssistantController {
         }
     }
 
-    private SkillInvocationBatch startSkillInvocations(
-            AgentRuntimeConfig agent,
-            String sessionId,
-            String taskId
-    ) {
+    private void completeSkillInvocations(long agentId, String taskId) {
         try {
-            return skillInvocationService.start(agent, sessionId, taskId);
-        }
-        catch (RuntimeException error) {
-            LOGGER.warn("Skill 调用记录创建失败", error);
-            return SkillInvocationBatch.empty(agent.id(), taskId);
-        }
-    }
-
-    private void completeSkillInvocations(SkillInvocationBatch batch) {
-        try {
-            skillInvocationService.complete(batch);
+            skillInvocationService.complete(agentId, taskId);
         }
         catch (RuntimeException error) {
             LOGGER.warn("Skill 调用记录完成失败", error);
         }
     }
 
-    private void failSkillInvocations(SkillInvocationBatch batch, Throwable failure) {
+    private void failSkillInvocations(long agentId, String taskId, Throwable failure) {
         try {
-            skillInvocationService.fail(batch, failure);
+            skillInvocationService.fail(agentId, taskId, failure);
         }
         catch (RuntimeException error) {
             LOGGER.warn("Skill 调用失败记录保存失败", error);
         }
     }
 
-    private void cancelSkillInvocations(SkillInvocationBatch batch) {
+    private void cancelSkillInvocations(long agentId, String taskId) {
         try {
-            skillInvocationService.cancel(batch);
+            skillInvocationService.cancel(agentId, taskId);
         }
         catch (RuntimeException error) {
             LOGGER.warn("Skill 调用取消记录保存失败", error);

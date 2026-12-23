@@ -7,8 +7,12 @@ import org.springframework.stereotype.Repository;
 
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
+import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 @Repository
 public class SkillRepository {
@@ -19,7 +23,7 @@ public class SkillRepository {
     }
 
     public List<SkillDetails> findAll() {
-        return jdbcTemplate.query(
+        List<SkillRow> rows = jdbcTemplate.query(
                 """
                 SELECT skill.id, skill.skill_key, skill.name, skill.description,
                        skill.instructions, skill.priority, skill.active,
@@ -33,8 +37,10 @@ public class SkillRepository {
                 FROM skill_config skill
                 ORDER BY skill.active DESC, skill.priority, skill.updated_at DESC, skill.id DESC
                 """,
-                this::mapSkill
+                this::mapSkillRow
         );
+        SkillRelations relations = loadRelations();
+        return rows.stream().map(row -> toDetails(row, relations)).toList();
     }
 
     public Optional<SkillDetails> findById(long id) {
@@ -52,9 +58,9 @@ public class SkillRepository {
                 FROM skill_config skill
                 WHERE skill.id = ?
                 """,
-                this::mapSkill,
+                this::mapSkillRow,
                 id
-        ).stream().findFirst();
+        ).stream().findFirst().map(row -> toDetails(row, loadRelations()));
     }
 
     public boolean keyExists(String key, Long excludedId) {
@@ -139,7 +145,7 @@ public class SkillRepository {
     }
 
     public List<SkillRuntimeConfig> findActiveByAgentId(long agentId) {
-        return jdbcTemplate.query(
+        List<SkillRuntimeRow> rows = jdbcTemplate.query(
                 """
                 SELECT skill.id, skill.skill_key, skill.name, skill.description,
                        skill.instructions, skill.priority
@@ -148,7 +154,7 @@ public class SkillRepository {
                 WHERE binding.agent_id = ? AND skill.active = TRUE
                 ORDER BY skill.priority, skill.id
                 """,
-                (resultSet, rowNumber) -> new SkillRuntimeConfig(
+                (resultSet, rowNumber) -> new SkillRuntimeRow(
                         resultSet.getLong("id"),
                         resultSet.getString("skill_key"),
                         resultSet.getString("name"),
@@ -157,6 +163,106 @@ public class SkillRepository {
                         resultSet.getInt("priority")
                 ),
                 agentId
+        );
+        SkillRelations relations = loadRelations();
+        return rows.stream().map(row -> toRuntimeConfig(row, relations)).toList();
+    }
+
+    public List<SkillRuntimeConfig> findByIds(Collection<Long> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return List.of();
+        }
+        Set<Long> selectedIds = Set.copyOf(ids);
+        List<SkillRuntimeRow> rows = jdbcTemplate.query(
+                """
+                SELECT id, skill_key, name, description, instructions, priority
+                FROM skill_config
+                ORDER BY priority, id
+                """,
+                (resultSet, rowNumber) -> new SkillRuntimeRow(
+                        resultSet.getLong("id"),
+                        resultSet.getString("skill_key"),
+                        resultSet.getString("name"),
+                        resultSet.getString("description"),
+                        resultSet.getString("instructions"),
+                        resultSet.getInt("priority")
+                )
+        );
+        SkillRelations relations = loadRelations();
+        return rows.stream()
+                .filter(row -> selectedIds.contains(row.id()))
+                .map(row -> toRuntimeConfig(row, relations))
+                .toList();
+    }
+
+    public void replaceRelations(
+            long skillId,
+            List<String> intentExamples,
+            List<String> requiredToolNames,
+            List<String> requiredMcpServerKeys
+    ) {
+        jdbcTemplate.update("DELETE FROM skill_intent_example WHERE skill_id = ?", skillId);
+        jdbcTemplate.update("DELETE FROM skill_tool_dependency WHERE skill_id = ?", skillId);
+        jdbcTemplate.update("DELETE FROM skill_mcp_dependency WHERE skill_id = ?", skillId);
+        for (int index = 0; index < intentExamples.size(); index++) {
+            jdbcTemplate.update(
+                    "INSERT INTO skill_intent_example (skill_id, example_text, sort_order) VALUES (?, ?, ?)",
+                    skillId,
+                    intentExamples.get(index),
+                    index
+            );
+        }
+        for (String toolName : requiredToolNames) {
+            jdbcTemplate.update(
+                    "INSERT INTO skill_tool_dependency (skill_id, tool_name) VALUES (?, ?)",
+                    skillId,
+                    toolName
+            );
+        }
+        for (String serverKey : requiredMcpServerKeys) {
+            jdbcTemplate.update(
+                    "INSERT INTO skill_mcp_dependency (skill_id, server_key) VALUES (?, ?)",
+                    skillId,
+                    serverKey
+            );
+        }
+    }
+
+    public List<String> findBoundAgentsMissingTool(long skillId, String toolName) {
+        return jdbcTemplate.query(
+                """
+                SELECT agent.slug
+                FROM agent_skill_binding binding
+                JOIN agent_config agent ON agent.id = binding.agent_id
+                WHERE binding.skill_id = ?
+                  AND NOT EXISTS (
+                      SELECT 1 FROM agent_tool tool
+                      WHERE tool.agent_id = binding.agent_id AND tool.tool_name = ?
+                  )
+                ORDER BY agent.id
+                """,
+                (resultSet, rowNumber) -> resultSet.getString("slug"),
+                skillId,
+                toolName
+        );
+    }
+
+    public List<String> findBoundAgentsMissingMcpServer(long skillId, String serverKey) {
+        return jdbcTemplate.query(
+                """
+                SELECT agent.slug
+                FROM agent_skill_binding binding
+                JOIN agent_config agent ON agent.id = binding.agent_id
+                WHERE binding.skill_id = ?
+                  AND NOT EXISTS (
+                      SELECT 1 FROM agent_mcp_server_binding server
+                      WHERE server.agent_id = binding.agent_id AND server.server_key = ?
+                  )
+                ORDER BY agent.id
+                """,
+                (resultSet, rowNumber) -> resultSet.getString("slug"),
+                skillId,
+                serverKey
         );
     }
 
@@ -167,15 +273,15 @@ public class SkillRepository {
         );
     }
 
-    private SkillDetails mapSkill(java.sql.ResultSet resultSet, int rowNumber) throws java.sql.SQLException {
-        return new SkillDetails(
+    private SkillRow mapSkillRow(java.sql.ResultSet resultSet, int rowNumber) throws java.sql.SQLException {
+        return new SkillRow(
                 resultSet.getLong("id"),
                 resultSet.getString("skill_key"),
                 resultSet.getString("name"),
                 resultSet.getString("description"),
                 resultSet.getString("instructions"),
-                resultSet.getInt("priority"),
                 resultSet.getBoolean("active"),
+                resultSet.getInt("priority"),
                 resultSet.getInt("agent_count"),
                 resultSet.getInt("invocation_count"),
                 toLocalDateTime(resultSet.getTimestamp("last_invoked_at")),
@@ -184,7 +290,96 @@ public class SkillRepository {
         );
     }
 
+    private SkillDetails toDetails(SkillRow row, SkillRelations relations) {
+        return new SkillDetails(
+                row.id(),
+                row.key(),
+                row.name(),
+                row.description(),
+                row.instructions(),
+                row.priority(),
+                relations.intentExamples().getOrDefault(row.id(), List.of()),
+                relations.requiredToolNames().getOrDefault(row.id(), List.of()),
+                relations.requiredMcpServerKeys().getOrDefault(row.id(), List.of()),
+                row.active(),
+                row.agentCount(),
+                row.invocationCount(),
+                row.lastInvokedAt(),
+                row.createdAt(),
+                row.updatedAt()
+        );
+    }
+
+    private SkillRuntimeConfig toRuntimeConfig(SkillRuntimeRow row, SkillRelations relations) {
+        return new SkillRuntimeConfig(
+                row.id(),
+                row.key(),
+                row.name(),
+                row.description(),
+                row.instructions(),
+                row.priority(),
+                relations.intentExamples().getOrDefault(row.id(), List.of()),
+                relations.requiredToolNames().getOrDefault(row.id(), List.of()),
+                relations.requiredMcpServerKeys().getOrDefault(row.id(), List.of())
+        );
+    }
+
+    private SkillRelations loadRelations() {
+        Map<Long, List<String>> intentExamples = queryRelations(
+                "SELECT skill_id, example_text AS relation_value FROM skill_intent_example ORDER BY skill_id, sort_order"
+        );
+        Map<Long, List<String>> requiredToolNames = queryRelations(
+                "SELECT skill_id, tool_name AS relation_value FROM skill_tool_dependency ORDER BY skill_id, tool_name"
+        );
+        Map<Long, List<String>> requiredMcpServerKeys = queryRelations(
+                "SELECT skill_id, server_key AS relation_value FROM skill_mcp_dependency ORDER BY skill_id, server_key"
+        );
+        return new SkillRelations(intentExamples, requiredToolNames, requiredMcpServerKeys);
+    }
+
+    private Map<Long, List<String>> queryRelations(String sql) {
+        Map<Long, List<String>> values = new LinkedHashMap<>();
+        jdbcTemplate.query(sql, (org.springframework.jdbc.core.RowCallbackHandler) resultSet -> values
+                .computeIfAbsent(resultSet.getLong("skill_id"), ignored -> new java.util.ArrayList<>())
+                .add(resultSet.getString("relation_value")));
+        values.replaceAll((ignored, entries) -> List.copyOf(entries));
+        return Map.copyOf(values);
+    }
+
     private LocalDateTime toLocalDateTime(Timestamp timestamp) {
         return timestamp == null ? null : timestamp.toLocalDateTime();
+    }
+
+    private record SkillRow(
+            long id,
+            String key,
+            String name,
+            String description,
+            String instructions,
+            boolean active,
+            int priority,
+            int agentCount,
+            int invocationCount,
+            LocalDateTime lastInvokedAt,
+            LocalDateTime createdAt,
+            LocalDateTime updatedAt
+    ) {
+    }
+
+    private record SkillRuntimeRow(
+            long id,
+            String key,
+            String name,
+            String description,
+            String instructions,
+            int priority
+    ) {
+    }
+
+    private record SkillRelations(
+            Map<Long, List<String>> intentExamples,
+            Map<Long, List<String>> requiredToolNames,
+            Map<Long, List<String>> requiredMcpServerKeys
+    ) {
     }
 }

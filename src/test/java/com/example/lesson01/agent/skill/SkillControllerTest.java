@@ -115,7 +115,7 @@ class SkillControllerTest {
                                 {
                                   "sessionId": "session-skill-invocation-%s",
                                   "taskId": "%s",
-                                  "message": "验证 Skill 调用记录"
+                                  "message": "请使用第一能力处理这个请求"
                                 }
                                 """.formatted(token, taskId)))
                 .andExpect(request().asyncStarted())
@@ -123,25 +123,41 @@ class SkillControllerTest {
         mockMvc.perform(asyncDispatch(result)).andExpect(status().isOk());
 
         var runtimeAgent = agentRuntimeService.requireActive(agentId);
-        SkillInvocationBatch failed = skillInvocationService.start(
+        SkillRuntimeConfig firstSkill = runtimeAgent.skills().stream()
+                .filter(skill -> skill.id() == firstSkillId)
+                .findFirst()
+                .orElseThrow();
+        String failedTaskId = "task-skill-failed-" + token;
+        skillInvocationService.activate(
                 runtimeAgent,
+                firstSkill,
                 "session-skill-failed-" + token,
-                "task-skill-failed-" + token
+                failedTaskId,
+                "测试失败结算"
         );
-        skillInvocationService.fail(failed, new IllegalStateException("模拟模型失败"));
-        SkillInvocationBatch cancelled = skillInvocationService.start(
+        skillInvocationService.fail(agentId, failedTaskId, new IllegalStateException("模拟模型失败"));
+        String cancelledTaskId = "task-skill-cancelled-" + token;
+        skillInvocationService.activate(
                 runtimeAgent,
+                firstSkill,
                 "session-skill-cancelled-" + token,
-                "task-skill-cancelled-" + token
+                cancelledTaskId,
+                "测试取消结算"
         );
-        skillInvocationService.cancel(cancelled);
+        skillInvocationService.cancel(agentId, cancelledTaskId);
 
         mockMvc.perform(get("/api/skills/invocations").param("skillId", String.valueOf(firstSkillId)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.length()").value(3))
                 .andExpect(jsonPath("$.data[*].status", hasItems("SUCCESS", "FAILED", "CANCELLED")))
                 .andExpect(jsonPath("$.data[0].agentId").value(agentId))
-                .andExpect(jsonPath("$.data[0].modelName").value("qwen3.7-plus"));
+                .andExpect(jsonPath("$.data[0].modelName").value("qwen3.7-plus"))
+                .andExpect(jsonPath("$.data[0].activationSource").value("MODEL_TOOL_CALL"))
+                .andExpect(jsonPath("$.data[0].activationReason").isNotEmpty());
+
+        mockMvc.perform(get("/api/skills/invocations").param("skillId", String.valueOf(secondSkillId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(0));
 
         mockMvc.perform(get("/api/skills").param("skillId", String.valueOf(firstSkillId)))
                 .andExpect(status().isOk())
@@ -155,6 +171,44 @@ class SkillControllerTest {
         mockMvc.perform(delete("/api/skills").param("skillId", String.valueOf(firstSkillId)))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.message").value("Skill 已有调用记录，不能删除"));
+    }
+
+    @Test
+    void shouldRequireSkillDependenciesWhenBindingAgent() throws Exception {
+        String token = UUID.randomUUID().toString().substring(0, 8);
+        String response = mockMvc.perform(post("/api/skills")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "key": "tool-dependent-%s",
+                                  "name": "工具依赖能力",
+                                  "description": "仅在需要术语解释时激活",
+                                  "instructions": "调用术语解释工具后再组织答案。",
+                                  "intentExamples": ["解释这个术语"],
+                                  "requiredToolNames": ["explain_lol_term"],
+                                  "requiredMcpServerKeys": [],
+                                  "priority": 20,
+                                  "active": true
+                                }
+                                """.formatted(token)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.intentExamples[0]").value("解释这个术语"))
+                .andExpect(jsonPath("$.data.requiredToolNames[0]").value("explain_lol_term"))
+                .andReturn().getResponse().getContentAsString();
+        long skillId = objectMapper.readTree(response).path("data").path("id").asLong();
+
+        mockMvc.perform(post("/api/agents")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(agentJson("missing-tool-agent-" + token, Long.toString(skillId))))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value("Skill 工具依赖能力 缺少必需工具: [explain_lol_term]"));
+
+        String agentWithTool = agentJson("tool-ready-agent-" + token, Long.toString(skillId))
+                .replace("\"toolNames\": []", "\"toolNames\": [\"explain_lol_term\"]");
+        mockMvc.perform(post("/api/agents")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(agentWithTool))
+                .andExpect(status().isCreated());
     }
 
     private long createSkill(String key, String name, int priority) throws Exception {

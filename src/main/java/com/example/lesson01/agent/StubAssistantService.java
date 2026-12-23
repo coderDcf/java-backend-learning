@@ -2,6 +2,7 @@ package com.example.lesson01.agent;
 
 import com.example.lesson01.agent.history.ChatPromptMessage;
 import com.example.lesson01.agent.runtime.AgentRuntimeConfig;
+import com.example.lesson01.agent.skill.SkillToolRegistry;
 import com.example.lesson01.agent.tool.LocalToolRegistry;
 import com.example.lesson01.agent.tool.AgentToolRegistry;
 import com.example.lesson01.agent.tool.ToolCallEvent;
@@ -26,17 +27,20 @@ import java.util.function.Function;
 public class StubAssistantService implements AssistantService {
     private final LocalToolRegistry localToolRegistry;
     private final AgentToolRegistry agentToolRegistry;
+    private final SkillToolRegistry skillToolRegistry;
     private final ObjectMapper objectMapper;
     private final EvaluationTraceService evaluationTraceService;
 
     public StubAssistantService(
             LocalToolRegistry localToolRegistry,
             AgentToolRegistry agentToolRegistry,
+            SkillToolRegistry skillToolRegistry,
             ObjectMapper objectMapper,
             EvaluationTraceService evaluationTraceService
     ) {
         this.localToolRegistry = localToolRegistry;
         this.agentToolRegistry = agentToolRegistry;
+        this.skillToolRegistry = skillToolRegistry;
         this.objectMapper = objectMapper;
         this.evaluationTraceService = evaluationTraceService;
     }
@@ -54,14 +58,19 @@ public class StubAssistantService implements AssistantService {
                 .map(ChatPromptMessage::content)
                 .findFirst()
                 .orElse("");
+        List<Object> availableTools = new ArrayList<>(
+                agentToolRegistry.definitions(agent.toolNames(), agent.mcpServerKeys())
+        );
+        availableTools.addAll(skillToolRegistry.definitions(agent));
         evaluationTraceService.record(trace, "MODEL_REQUEST", "model", "发送本地模型请求", Map.of(
                 "provider", "stub",
                 "model", "stub",
                 "stream", true,
                 "messages", messages,
                 "skills", agent.skills(),
-                "tools", agentToolRegistry.definitions(agent.toolNames(), agent.mcpServerKeys())
+                "tools", availableTools
         ));
+        activateMatchingSkill(agent, sessionId, taskId, message);
         String position = findPosition(message);
         if (position != null && agent.toolNames().contains("get_lol_position_guide")) {
             return traceReply(toolReply(
@@ -125,6 +134,27 @@ public class StubAssistantService implements AssistantService {
     @Override
     public String provider() {
         return "stub";
+    }
+
+    private void activateMatchingSkill(
+            AgentRuntimeConfig agent,
+            String sessionId,
+            String taskId,
+            String message
+    ) {
+        skillToolRegistry.matchingCallback(agent, message).ifPresent(callback -> {
+            ToolRunContext runContext = new ToolRunContext(
+                    agent.id(),
+                    sessionId,
+                    taskId,
+                    ignored -> {
+                    }
+            );
+            callback.call(
+                    writeJson(Map.of("reason", "本地模型匹配到用户意图")),
+                    new ToolContext(Map.of(ToolRunContext.CONTEXT_KEY, runContext))
+            );
+        });
     }
 
     private Flux<AssistantReplyEvent> toolReply(

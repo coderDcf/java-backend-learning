@@ -183,6 +183,6 @@ public class AgentManagementService {
             throw new IllegalArgumentException("工具不存在: " + unknownTools);
         }
         mcpServerRegistry.validateServerKeys(mcpServerKeys);
-        skillService.validateBindingIds(skillIds);
+        skillService.validateAgentBindings(skillIds, toolNames, mcpServerKeys);
     }
 }

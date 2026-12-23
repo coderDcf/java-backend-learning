@@ -2,7 +2,7 @@ package com.example.lesson01.agent;
 
 import com.example.lesson01.agent.history.ChatPromptMessage;
 import com.example.lesson01.agent.runtime.AgentRuntimeConfig;
-import com.example.lesson01.agent.skill.SkillPromptComposer;
+import com.example.lesson01.agent.skill.SkillToolRegistry;
 import com.example.lesson01.agent.tool.AgentToolRegistry;
 import com.example.lesson01.agent.tool.ToolCallEvent;
 import com.example.lesson01.agent.tool.ToolRunContext;
@@ -23,6 +23,7 @@ import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.ai.tool.ToolCallback;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Sinks;
@@ -39,6 +40,11 @@ import java.util.concurrent.atomic.AtomicInteger;
 @ConditionalOnProperty(name = "app.ai.provider", havingValue = "qwen")
 public class QwenAssistantService implements AssistantService {
     private static final Logger LOGGER = LoggerFactory.getLogger(QwenAssistantService.class);
+    private static final String SKILL_ACTIVATION_GUIDANCE = """
+
+            可用 Skill 会以 activate_skill_* 工具提供。只有当用户意图确实匹配时才调用；
+            调用后必须遵循工具返回的 instructions，未调用的 Skill 不得视为已启用。
+            """;
 
     private final ChatClient chatClient;
     private final AgentProperties properties;
@@ -49,7 +55,7 @@ public class QwenAssistantService implements AssistantService {
     private final KnowledgeContextBudgeter knowledgeContextBudgeter;
     private final KnowledgeRelevanceRanker knowledgeRelevanceRanker;
     private final EvaluationTraceService evaluationTraceService;
-    private final SkillPromptComposer skillPromptComposer;
+    private final SkillToolRegistry skillToolRegistry;
     private final ExternalCallMetrics externalCallMetrics;
 
     public QwenAssistantService(
@@ -61,7 +67,7 @@ public class QwenAssistantService implements AssistantService {
             KnowledgeRetrievalGate knowledgeRetrievalGate,
             KnowledgeContextBudgeter knowledgeContextBudgeter,
             EvaluationTraceService evaluationTraceService,
-            SkillPromptComposer skillPromptComposer,
+            SkillToolRegistry skillToolRegistry,
             ExternalCallMetrics externalCallMetrics
     ) {
         this.chatClient = chatClientBuilder.build();
@@ -73,7 +79,7 @@ public class QwenAssistantService implements AssistantService {
         this.knowledgeContextBudgeter = knowledgeContextBudgeter;
         this.knowledgeRelevanceRanker = new KnowledgeRelevanceRanker(knowledgeProperties.relevance());
         this.evaluationTraceService = evaluationTraceService;
-        this.skillPromptComposer = skillPromptComposer;
+        this.skillToolRegistry = skillToolRegistry;
         this.externalCallMetrics = externalCallMetrics;
     }
 
@@ -161,8 +167,14 @@ public class QwenAssistantService implements AssistantService {
             EvaluationTraceContext trace
     ) {
         List<Message> promptMessages = buildPromptMessages(messages, citations);
-        String systemPrompt = skillPromptComposer.compose(agent.systemPrompt(), agent.skills());
+        String systemPrompt = agent.skills().isEmpty()
+                ? agent.systemPrompt()
+                : agent.systemPrompt().strip() + SKILL_ACTIVATION_GUIDANCE;
         String model = agent.modelName();
+        List<ToolCallback> toolCallbacks = new ArrayList<>(
+                agentToolRegistry.callbacks(agent.toolNames(), agent.mcpServerKeys())
+        );
+        toolCallbacks.addAll(skillToolRegistry.callbacks(agent));
         evaluationTraceService.record(
                 trace,
                 "MODEL_REQUEST",
@@ -194,7 +206,7 @@ public class QwenAssistantService implements AssistantService {
                                 .model(model)
                                 .streamUsage(true)
                                 .build())
-                        .toolCallbacks(agentToolRegistry.callbacks(agent.toolNames(), agent.mcpServerKeys()))
+                        .toolCallbacks(toolCallbacks)
                         .toolContext(Map.of(ToolRunContext.CONTEXT_KEY, toolRunContext))
                         .stream()
                         .chatResponse()
@@ -400,10 +412,15 @@ public class QwenAssistantService implements AssistantService {
                 "id", skill.id(),
                 "key", skill.key(),
                 "name", skill.name(),
-                "priority", skill.priority()
+                "priority", skill.priority(),
+                "activationTool", "activate_skill_" + skill.key().replace('-', '_')
         )).toList());
         payload.put("messages", messagePayloads);
-        payload.put("tools", agentToolRegistry.definitions(agent.toolNames(), agent.mcpServerKeys()));
+        List<Object> toolDefinitions = new ArrayList<>(
+                agentToolRegistry.definitions(agent.toolNames(), agent.mcpServerKeys())
+        );
+        toolDefinitions.addAll(skillToolRegistry.definitions(agent));
+        payload.put("tools", toolDefinitions);
         return payload;
     }
 

@@ -151,6 +151,8 @@ Flyway 会自动执行 `src/main/resources/db/migration` 中的迁移。未启�
 - `PATCH /api/skills/status?skillId={skillId}`：启用或停用 Skill。
 - `DELETE /api/skills?skillId={skillId}`：删除尚未绑定 Agent 的 Skill。
 - `GET /api/skills/invocations?skillId={skillId}`：读取 Skill 最近 200 条调用记录。
+
+Skill 以 `activate_skill_*` 工具按需暴露给模型，初始系统提示只包含激活规则，不包含完整 Skill 指令。模型实际激活后才加载指令并创建调用记录；Skill 可配置意图示例、必需本地工具和必需 MCP 服务，Agent 绑定时会校验依赖完整性。
 - `GET /api/agents/status?agentId={agentId}`：查看 Agent 的 provider、模型名和配置状态。
 - `POST /api/agents/messages?agentId={agentId}`：向指定 Agent 发送消息，返回 `text/event-stream`。
 - `POST /api/agents/messages/cancel?agentId={agentId}&sessionId={sessionId}&taskId={taskId}`：终止指定回答及上游模型流。

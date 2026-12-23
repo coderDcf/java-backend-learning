@@ -12,6 +12,8 @@ public record SkillInvocationDetails(
         String sessionId,
         String taskId,
         String modelName,
+        String activationSource,
+        String activationReason,
         String status,
         Long durationMs,
         String errorMessage,
