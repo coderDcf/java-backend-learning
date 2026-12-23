@@ -252,6 +252,21 @@ public class ChatHistoryService {
         }
 
         jdbcTemplate.update(
+                """
+                DELETE FROM evaluation_event
+                WHERE run_id IN (
+                    SELECT id FROM evaluation_run WHERE agent_id = ? AND session_id = ?
+                )
+                """,
+                agentId,
+                sessionId
+        );
+        jdbcTemplate.update(
+                "DELETE FROM evaluation_run WHERE agent_id = ? AND session_id = ?",
+                agentId,
+                sessionId
+        );
+        jdbcTemplate.update(
                 "DELETE FROM tool_execution WHERE conversation_id = ?",
                 conversationId
         );

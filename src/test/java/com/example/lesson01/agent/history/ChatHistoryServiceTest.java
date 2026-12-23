@@ -2,13 +2,15 @@ package com.example.lesson01.agent.history;
 
 import com.example.lesson01.agent.TokenUsageDetails;
 import com.example.lesson01.agent.ReasoningTraceDetails;
+import com.example.lesson01.evaluation.EvaluationTraceContext;
+import com.example.lesson01.evaluation.EvaluationTraceService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.util.List;
 import java.util.UUID;
-import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
@@ -17,6 +19,12 @@ import static org.assertj.core.api.Assertions.tuple;
 class ChatHistoryServiceTest {
     @Autowired
     private ChatHistoryService chatHistoryService;
+
+    @Autowired
+    private EvaluationTraceService evaluationTraceService;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
 
     @Test
     void shouldKeepFullHistoryButLimitPromptToRecentCompleteTurns() {
@@ -80,5 +88,49 @@ class ChatHistoryServiceTest {
         assertThat(assistantMessage.role()).isEqualTo("ASSISTANT");
         assertThat(assistantMessage.usage()).isEqualTo(usage);
         assertThat(assistantMessage.reasoning()).isEqualTo(reasoning);
+    }
+
+    @Test
+    void shouldDeleteEvaluationRunAndEventsWithConversation() {
+        String uniqueId = UUID.randomUUID().toString();
+        String sessionId = "session-delete-evaluation-" + uniqueId;
+        String taskId = "task-delete-evaluation-" + uniqueId;
+        chatHistoryService.startTurn(1L, sessionId, taskId, "需要评测的问题");
+
+        EvaluationTraceContext trace = evaluationTraceService.start(
+                1L,
+                sessionId,
+                taskId,
+                "stub",
+                "stub-model",
+                "需要评测的问题"
+        );
+        evaluationTraceService.complete(trace, "评测回答", new TokenUsageDetails(10, 5, 15));
+
+        Long runId = jdbcTemplate.queryForObject(
+                "SELECT id FROM evaluation_run WHERE agent_id = ? AND session_id = ?",
+                Long.class,
+                1L,
+                sessionId
+        );
+        assertThat(runId).isNotNull();
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM evaluation_event WHERE run_id = ?",
+                Integer.class,
+                runId
+        )).isPositive();
+
+        assertThat(chatHistoryService.deleteConversation(1L, sessionId)).isTrue();
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM evaluation_run WHERE agent_id = ? AND session_id = ?",
+                Integer.class,
+                1L,
+                sessionId
+        )).isZero();
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM evaluation_event WHERE run_id = ?",
+                Integer.class,
+                runId
+        )).isZero();
     }
 }
