@@ -102,12 +102,12 @@ public class KnowledgeIngestionService {
             }
         }
         catch (Exception error) {
-            LOGGER.warn("知识文档处理失败 documentId={}: {}", documentId, error.getMessage());
+            LOGGER.warn("知识文档处理失败 documentId={}", documentId, error);
             try {
                 vectorIndex.delete(newVectorIds);
             }
             catch (Exception cleanupError) {
-                LOGGER.warn("清理失败向量异常 documentId={}: {}", documentId, cleanupError.getMessage());
+                LOGGER.warn("清理失败向量异常 documentId={}", documentId, cleanupError);
                 repository.markRollbackPending(
                         task.jobId(),
                         documentId,

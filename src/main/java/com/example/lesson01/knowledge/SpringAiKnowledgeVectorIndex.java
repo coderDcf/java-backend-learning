@@ -2,6 +2,7 @@ package com.example.lesson01.knowledge;
 
 import io.qdrant.client.QdrantClient;
 import io.qdrant.client.grpc.Points;
+import com.example.lesson01.observability.ExternalCallMetrics;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
@@ -21,15 +22,18 @@ public class SpringAiKnowledgeVectorIndex implements KnowledgeVectorIndex {
     private final VectorStore vectorStore;
     private final QdrantClient qdrantClient;
     private final String collection;
+    private final ExternalCallMetrics externalCallMetrics;
 
     public SpringAiKnowledgeVectorIndex(
             VectorStore knowledgeVectorStore,
             QdrantClient qdrantClient,
-            KnowledgeProperties properties
+            KnowledgeProperties properties,
+            ExternalCallMetrics externalCallMetrics
     ) {
         this.vectorStore = knowledgeVectorStore;
         this.qdrantClient = qdrantClient;
         this.collection = properties.qdrant().collection();
+        this.externalCallMetrics = externalCallMetrics;
     }
 
     @Override
@@ -46,13 +50,13 @@ public class SpringAiKnowledgeVectorIndex implements KnowledgeVectorIndex {
                         )
                 ))
                 .toList();
-        vectorStore.add(documents);
+        externalCallMetrics.observe("knowledge-vector", "add", () -> vectorStore.add(documents));
     }
 
     @Override
     public void delete(List<String> vectorIds) {
         if (!vectorIds.isEmpty()) {
-            vectorStore.delete(vectorIds);
+            externalCallMetrics.observe("qdrant", "delete", () -> vectorStore.delete(vectorIds));
         }
     }
 
@@ -61,6 +65,7 @@ public class SpringAiKnowledgeVectorIndex implements KnowledgeVectorIndex {
         if (vectorIds.isEmpty()) {
             return Set.of();
         }
+        return externalCallMetrics.observe("qdrant", "retrieve", () -> {
         try {
             Set<String> existing = new HashSet<>();
             for (int offset = 0; offset < vectorIds.size(); offset += 256) {
@@ -88,6 +93,7 @@ public class SpringAiKnowledgeVectorIndex implements KnowledgeVectorIndex {
         catch (Exception error) {
             throw new IllegalStateException("检查 Qdrant 向量状态失败", error);
         }
+        });
     }
 
     @Override
@@ -103,7 +109,11 @@ public class SpringAiKnowledgeVectorIndex implements KnowledgeVectorIndex {
                 .similarityThreshold(similarityThreshold)
                 .filterExpression("knowledgeBaseId == '" + knowledgeBaseId + "'")
                 .build();
-        return vectorStore.similaritySearch(request).stream()
+        return externalCallMetrics.observe(
+                "knowledge-vector",
+                "search",
+                () -> vectorStore.similaritySearch(request)
+        ).stream()
                 .map(document -> new VectorMatch(
                         document.getId(),
                         document.getText(),

@@ -279,7 +279,7 @@ public class AssistantController {
 
         return deltas.concatWith(completed)
                 .onErrorResume(error -> {
-                    LOGGER.warn("对话处理失败: {}: {}", error.getClass().getSimpleName(), error.getMessage());
+                    LOGGER.warn("对话处理失败", error);
                     if (terminalPersisted.compareAndSet(false, true)) {
                         persistEvaluationFailure(evaluationTrace, error);
                         failSkillInvocations(skillInvocations, error);
@@ -421,7 +421,7 @@ public class AssistantController {
             evaluationTraceService.fail(trace, error);
         }
         catch (RuntimeException traceError) {
-            LOGGER.warn("评测追踪保存失败: {}", traceError.getMessage());
+            LOGGER.warn("评测追踪保存失败", traceError);
         }
     }
 
@@ -434,7 +434,7 @@ public class AssistantController {
             return skillInvocationService.start(agent, sessionId, taskId);
         }
         catch (RuntimeException error) {
-            LOGGER.warn("Skill 调用记录创建失败: {}", error.getMessage());
+            LOGGER.warn("Skill 调用记录创建失败", error);
             return SkillInvocationBatch.empty(agent.id(), taskId);
         }
     }
@@ -444,7 +444,7 @@ public class AssistantController {
             skillInvocationService.complete(batch);
         }
         catch (RuntimeException error) {
-            LOGGER.warn("Skill 调用记录完成失败: {}", error.getMessage());
+            LOGGER.warn("Skill 调用记录完成失败", error);
         }
     }
 
@@ -453,7 +453,7 @@ public class AssistantController {
             skillInvocationService.fail(batch, failure);
         }
         catch (RuntimeException error) {
-            LOGGER.warn("Skill 调用失败记录保存失败: {}", error.getMessage());
+            LOGGER.warn("Skill 调用失败记录保存失败", error);
         }
     }
 
@@ -462,7 +462,7 @@ public class AssistantController {
             skillInvocationService.cancel(batch);
         }
         catch (RuntimeException error) {
-            LOGGER.warn("Skill 调用取消记录保存失败: {}", error.getMessage());
+            LOGGER.warn("Skill 调用取消记录保存失败", error);
         }
     }
 
@@ -475,7 +475,7 @@ public class AssistantController {
             evaluationTraceService.cancel(trace, partialResponse, usage);
         }
         catch (RuntimeException traceError) {
-            LOGGER.warn("终止评测追踪保存失败: {}", traceError.getMessage());
+            LOGGER.warn("终止评测追踪保存失败", traceError);
         }
     }
 
@@ -524,7 +524,7 @@ public class AssistantController {
             knowledgeService.saveCitations(messageId, citations);
         }
         catch (RuntimeException persistenceError) {
-            LOGGER.warn("终止回答保存失败: {}", persistenceError.getMessage());
+            LOGGER.warn("终止回答保存失败", persistenceError);
         }
     }
 

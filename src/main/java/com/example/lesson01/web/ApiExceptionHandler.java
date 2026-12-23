@@ -1,5 +1,7 @@
 package com.example.lesson01.web;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -10,9 +12,12 @@ import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 @RestControllerAdvice
 public class ApiExceptionHandler {
+    private static final Logger LOGGER = LoggerFactory.getLogger(ApiExceptionHandler.class);
+
     @ExceptionHandler(ApiNotFoundException.class)
     public ResponseEntity<ApiResponse<Void>> handleNotFound(ApiNotFoundException exception) {
         return error(HttpStatus.NOT_FOUND, exception.getMessage());
@@ -61,6 +66,17 @@ public class ApiExceptionHandler {
     @ExceptionHandler(MaxUploadSizeExceededException.class)
     public ResponseEntity<ApiResponse<Void>> handleUploadTooLarge() {
         return error(HttpStatus.PAYLOAD_TOO_LARGE, "文档不能超过 20 MB");
+    }
+
+    @ExceptionHandler(NoResourceFoundException.class)
+    public ResponseEntity<ApiResponse<Void>> handleNotFoundResource(NoResourceFoundException exception) {
+        return error(HttpStatus.NOT_FOUND, "资源不存在: " + exception.getResourcePath());
+    }
+
+    @ExceptionHandler(Exception.class)
+    public ResponseEntity<ApiResponse<Void>> handleUnexpected(Exception exception) {
+        LOGGER.error("未处理的请求异常", exception);
+        return error(HttpStatus.INTERNAL_SERVER_ERROR, "服务器内部错误");
     }
 
     private ResponseEntity<ApiResponse<Void>> error(HttpStatus status, String message) {

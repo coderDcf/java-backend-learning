@@ -3,6 +3,7 @@ package com.example.lesson01.agent.mcp;
 import com.example.lesson01.agent.tool.AuditedToolCallback;
 import com.example.lesson01.agent.tool.ToolDefinitionDetails;
 import com.example.lesson01.agent.tool.ToolExecutionService;
+import com.example.lesson01.observability.ExternalCallMetrics;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.modelcontextprotocol.client.McpClient;
@@ -32,18 +33,21 @@ public class McpServerRegistry {
     private final ToolExecutionService toolExecutionService;
     private final Environment environment;
     private final ObjectMapper objectMapper;
+    private final ExternalCallMetrics externalCallMetrics;
     private final Map<String, Connection> connections = new ConcurrentHashMap<>();
 
     public McpServerRegistry(
             McpServerRepository repository,
             ToolExecutionService toolExecutionService,
             Environment environment,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            ExternalCallMetrics externalCallMetrics
     ) {
         this.repository = repository;
         this.toolExecutionService = toolExecutionService;
         this.environment = environment;
         this.objectMapper = objectMapper;
+        this.externalCallMetrics = externalCallMetrics;
     }
 
     public void validateServerKeys(Collection<String> serverKeys) {
@@ -114,8 +118,12 @@ public class McpServerRegistry {
 
         long startedAt = System.nanoTime();
         try {
-            McpSchema.CallToolResult result = connection.client().callTool(
-                    new McpSchema.CallToolRequest(toolName, arguments)
+            McpSchema.CallToolResult result = externalCallMetrics.observe(
+                    "mcp",
+                    "tool.call",
+                    () -> connection.client().callTool(
+                            new McpSchema.CallToolRequest(toolName, arguments)
+                    )
             );
             McpServerConfig server = repository.findByKey(serverKey).orElseThrow();
             JsonNode content = objectMapper.valueToTree(result.content());
@@ -155,7 +163,10 @@ public class McpServerRegistry {
             );
         }
         try {
-            return connections.computeIfAbsent(serverKey, ignored -> connect(serverKey, server));
+            return connections.computeIfAbsent(
+                    serverKey,
+                    ignored -> externalCallMetrics.observe("mcp", "connect", () -> connect(serverKey, server))
+            );
         }
         catch (RuntimeException error) {
             throw new IllegalStateException("MCP 服务连接失败: " + server.name(), error);

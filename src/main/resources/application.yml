@@ -26,8 +26,62 @@ spring:
         options:
           model: ${QWEN_MODEL:qwen3.7-plus}
           temperature: 0.4
+  reactor:
+    context-propagation: auto
+
+management:
+  prometheus:
+    metrics:
+      export:
+        enabled: true
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+        add-additional-paths: true
+      show-details: never
+      group:
+        liveness:
+          include: livenessState,ping
+        readiness:
+          include: readinessState,db,aiProvider,knowledge,mcpConfiguration
+  health:
+    livenessstate:
+      enabled: true
+    readinessstate:
+      enabled: true
+  info:
+    env:
+      enabled: true
+  metrics:
+    tags:
+      application: ${spring.application.name}
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+        app.external.duration: true
+
+logging:
+  pattern:
+    level: "%5p [requestId:%X{requestId:-}]"
+
+info:
+  app:
+    name: ${spring.application.name}
+    description: Java Agent management and conversation service
 
 app:
+  observability:
+    request-slow-threshold: 2s
+    default-slow-call-threshold: 5s
+    slow-call-thresholds:
+      ai: 30s
+      qdrant: 10s
+      mcp: 10s
   ai:
     provider: qwen
     api-key: ${DASHSCOPE_API_KEY:}

@@ -250,6 +250,15 @@ public class KnowledgeRepository {
         );
     }
 
+    public int countJobsByStatus(String status) {
+        Integer count = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM knowledge_ingestion_job WHERE status = ?",
+                Integer.class,
+                status
+        );
+        return count == null ? 0 : count;
+    }
+
     public List<KnowledgeCleanupTask> listCleanupTasks(int limit) {
         int normalizedLimit = Math.min(Math.max(limit, 1), 500);
         List<KnowledgeCleanupTask> tasks = jdbcTemplate.query(

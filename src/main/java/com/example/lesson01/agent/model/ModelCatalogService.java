@@ -1,6 +1,7 @@
 package com.example.lesson01.agent.model;
 
 import com.example.lesson01.agent.AgentProperties;
+import com.example.lesson01.observability.ExternalCallMetrics;
 import org.springframework.http.HttpHeaders;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
@@ -24,13 +25,15 @@ public class ModelCatalogService {
 
     private final AgentProperties properties;
     private final RestClient restClient;
+    private final ExternalCallMetrics externalCallMetrics;
     private volatile List<ModelOption> cachedModels = List.of();
     private volatile Instant cacheExpiresAt = Instant.EPOCH;
 
     public ModelCatalogService(
             AgentProperties properties,
             RestClient.Builder restClientBuilder,
-            org.springframework.core.env.Environment environment
+            org.springframework.core.env.Environment environment,
+            ExternalCallMetrics externalCallMetrics
     ) {
         this.properties = properties;
         String baseUrl = environment.getRequiredProperty("spring.ai.openai.base-url");
@@ -38,6 +41,7 @@ public class ModelCatalogService {
                 .defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + properties.apiKey())
                 .baseUrl(baseUrl)
                 .build();
+        this.externalCallMetrics = externalCallMetrics;
     }
 
     public List<ModelOption> availableModels(boolean refresh) {
@@ -50,10 +54,14 @@ public class ModelCatalogService {
             return cachedModels;
         }
 
-        TokenPlanModelsResponse response = restClient.get()
-                .uri("/v1/models")
-                .retrieve()
-                .body(TokenPlanModelsResponse.class);
+        TokenPlanModelsResponse response = externalCallMetrics.observe(
+                "ai",
+                "models.list",
+                () -> restClient.get()
+                        .uri("/v1/models")
+                        .retrieve()
+                        .body(TokenPlanModelsResponse.class)
+        );
         if (response == null || response.data() == null) {
             throw new IllegalStateException("Token Plan 未返回模型列表");
         }

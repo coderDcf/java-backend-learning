@@ -69,7 +69,7 @@ public class KnowledgeConsistencyReconciler {
                 LOGGER.warn("知识库对账已删除孤儿文件: {}", path);
             }
             catch (RuntimeException error) {
-                LOGGER.warn("知识库孤儿文件清理失败 path={}: {}", path, error.getMessage());
+                LOGGER.warn("知识库孤儿文件清理失败 path={}", path, error);
             }
         }
     }
@@ -96,7 +96,7 @@ public class KnowledgeConsistencyReconciler {
             }
         }
         catch (RuntimeException error) {
-            LOGGER.warn("知识库 Qdrant 对账失败 documentId={}: {}", document.id(), error.getMessage());
+            LOGGER.warn("知识库 Qdrant 对账失败 documentId={}", document.id(), error);
         }
     }
 }

@@ -12,6 +12,7 @@ import com.example.lesson01.knowledge.KnowledgeProperties;
 import com.example.lesson01.knowledge.KnowledgeRelevanceRanker;
 import com.example.lesson01.knowledge.KnowledgeSearchResult;
 import com.example.lesson01.knowledge.KnowledgeService;
+import com.example.lesson01.observability.ExternalCallMetrics;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
@@ -49,6 +50,7 @@ public class QwenAssistantService implements AssistantService {
     private final KnowledgeRelevanceRanker knowledgeRelevanceRanker;
     private final EvaluationTraceService evaluationTraceService;
     private final SkillPromptComposer skillPromptComposer;
+    private final ExternalCallMetrics externalCallMetrics;
 
     public QwenAssistantService(
             ChatClient.Builder chatClientBuilder,
@@ -59,7 +61,8 @@ public class QwenAssistantService implements AssistantService {
             KnowledgeRetrievalGate knowledgeRetrievalGate,
             KnowledgeContextBudgeter knowledgeContextBudgeter,
             EvaluationTraceService evaluationTraceService,
-            SkillPromptComposer skillPromptComposer
+            SkillPromptComposer skillPromptComposer,
+            ExternalCallMetrics externalCallMetrics
     ) {
         this.chatClient = chatClientBuilder.build();
         this.properties = properties;
@@ -71,6 +74,7 @@ public class QwenAssistantService implements AssistantService {
         this.knowledgeRelevanceRanker = new KnowledgeRelevanceRanker(knowledgeProperties.relevance());
         this.evaluationTraceService = evaluationTraceService;
         this.skillPromptComposer = skillPromptComposer;
+        this.externalCallMetrics = externalCallMetrics;
     }
 
     @Override
@@ -180,17 +184,21 @@ public class QwenAssistantService implements AssistantService {
         AtomicInteger reasoningCharacterCount = new AtomicInteger();
         AtomicBoolean responseStarted = new AtomicBoolean();
 
-        Flux<AssistantReplyEvent> modelEvents = chatClient.prompt()
-                .system(systemPrompt)
-                .messages(promptMessages)
-                .options(OpenAiChatOptions.builder()
-                        .model(model)
-                        .streamUsage(true)
-                        .build())
-                .toolCallbacks(agentToolRegistry.callbacks(agent.toolNames(), agent.mcpServerKeys()))
-                .toolContext(Map.of(ToolRunContext.CONTEXT_KEY, toolRunContext))
-                .stream()
-                .chatResponse()
+        Flux<AssistantReplyEvent> modelEvents = externalCallMetrics.observeFlux(
+                "ai",
+                "chat.stream",
+                () -> chatClient.prompt()
+                        .system(systemPrompt)
+                        .messages(promptMessages)
+                        .options(OpenAiChatOptions.builder()
+                                .model(model)
+                                .streamUsage(true)
+                                .build())
+                        .toolCallbacks(agentToolRegistry.callbacks(agent.toolNames(), agent.mcpServerKeys()))
+                        .toolContext(Map.of(ToolRunContext.CONTEXT_KEY, toolRunContext))
+                        .stream()
+                        .chatResponse()
+        )
                 .doOnCancel(() -> LOGGER.info(
                         "已取消上游模型请求: agentId={}, sessionId={}, taskId={}",
                         agent.id(),
@@ -339,7 +347,7 @@ public class QwenAssistantService implements AssistantService {
             );
         }
         catch (Exception error) {
-            LOGGER.warn("知识库检索失败，当前对话将不使用 RAG: {}", error.getMessage());
+            LOGGER.warn("知识库检索失败，当前对话将不使用 RAG", error);
             evaluationTraceService.record(
                     trace,
                     "KNOWLEDGE_FAILED",

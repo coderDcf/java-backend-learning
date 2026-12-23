@@ -1,0 +1,64 @@
+groups:
+  - name: java-learning-assistant
+    rules:
+      - alert: JavaLearningAssistantDown
+        expr: up{job="java-learning-assistant"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Java learning assistant is unavailable
+          description: Prometheus has failed to scrape the application for more than 2 minutes.
+
+      - alert: JavaLearningAssistantHigh5xxRate
+        expr: |
+          sum(rate(http_server_requests_seconds_count{application="java-learning-assistant",status=~"5.."}[5m]))
+          /
+          clamp_min(sum(rate(http_server_requests_seconds_count{application="java-learning-assistant"}[5m])), 0.001)
+          > 0.05
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: HTTP 5xx ratio is above 5%
+          description: More than 5% of requests have returned 5xx responses for 10 minutes.
+
+      - alert: JavaLearningAssistantExternalCallFailures
+        expr: sum by (service) (rate(app_external_calls_total{application="java-learning-assistant",outcome="error"}[5m])) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: External dependency calls are failing
+          description: External service {{ $labels.service }} is returning sustained errors.
+
+      - alert: JavaLearningAssistantExternalCallSlow
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le, service) (rate(app_external_duration_seconds_bucket{application="java-learning-assistant"}[10m]))
+          ) > 10
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: External dependency p95 latency is high
+          description: External service {{ $labels.service }} p95 latency has exceeded 10 seconds.
+
+      - alert: KnowledgeIngestionQueueBacklog
+        expr: app_knowledge_jobs{application="java-learning-assistant",status="QUEUED"} > 20
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Knowledge ingestion queue is backlogged
+          description: More than 20 knowledge ingestion jobs have remained queued for 10 minutes.
+
+      - alert: KnowledgeVectorCleanupStuck
+        expr: sum(app_knowledge_jobs{application="java-learning-assistant",status=~"CLEANUP_PENDING|ROLLBACK_PENDING"}) > 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: Knowledge vector cleanup is stuck
+          description: Vector cleanup or rollback tasks have remained pending for over 30 minutes.

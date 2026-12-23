@@ -128,6 +128,14 @@ Flyway 会自动执行 `src/main/resources/db/migration` 中的迁移。未启�
 
 ## 接口
 
+运行状态与监控：
+
+- `GET /livez`：进程存活探针。
+- `GET /readyz`：数据库、AI 配置、Qdrant 和 MCP 配置就绪探针。
+- `GET /actuator/prometheus`：Prometheus 指标。
+- 所有 HTTP 响应返回 `X-Request-ID`；客户端传入合法值时会沿用，否则自动生成。
+- Prometheus 告警规则位于 `ops/prometheus/alerts.yml`。
+
 - `GET /api/agents`：读取 Agent 列表。
 - `POST /api/agents`：创建 Agent。
 - `GET /api/agents?agentId={agentId}`：读取 Agent 详情。
