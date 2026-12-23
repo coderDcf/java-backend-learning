@@ -12,6 +12,8 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 @Repository
 public class KnowledgeRepository {
@@ -145,6 +147,7 @@ public class KnowledgeRepository {
         return count != null && count > 0;
     }
 
+    @Transactional
     public long insertDocument(
             long knowledgeBaseId,
             String fileName,
@@ -178,35 +181,154 @@ public class KnowledgeRepository {
         return documentId;
     }
 
-    public void createJob(long documentId) {
+    public long createJob(long documentId) {
+        KeyHolder keyHolder = new GeneratedKeyHolder();
+        jdbcTemplate.update(connection -> {
+            var statement = connection.prepareStatement(
+                    "INSERT INTO knowledge_ingestion_job (document_id, status, progress) "
+                            + "VALUES (?, 'QUEUED', 0)",
+                    new String[]{"id"}
+            );
+            statement.setLong(1, documentId);
+            return statement;
+        }, keyHolder);
+        return requiredKey(keyHolder);
+    }
+
+    @Transactional
+    public KnowledgeIngestionTask queueReindex(long documentId) {
         jdbcTemplate.update(
-                "INSERT INTO knowledge_ingestion_job (document_id, status, progress) VALUES (?, 'QUEUED', 0)",
+                """
+                UPDATE knowledge_document
+                SET status = 'QUEUED', error_message = NULL, updated_at = CURRENT_TIMESTAMP(6)
+                WHERE id = ?
+                """,
                 documentId
+        );
+        return new KnowledgeIngestionTask(createJob(documentId), documentId);
+    }
+
+    public Optional<KnowledgeIngestionTask> findLatestQueuedTask(long documentId) {
+        return jdbcTemplate.query(
+                """
+                SELECT job.id, job.document_id
+                FROM knowledge_ingestion_job job
+                WHERE job.document_id = ? AND job.status = 'QUEUED'
+                  AND job.id = (
+                      SELECT MAX(latest.id) FROM knowledge_ingestion_job latest
+                      WHERE latest.document_id = job.document_id
+                  )
+                """,
+                (resultSet, rowNumber) -> new KnowledgeIngestionTask(
+                        resultSet.getLong("id"),
+                        resultSet.getLong("document_id")
+                ),
+                documentId
+        ).stream().findFirst();
+    }
+
+    public List<KnowledgeIngestionTask> listQueuedTasks(int limit) {
+        int normalizedLimit = Math.min(Math.max(limit, 1), 500);
+        return jdbcTemplate.query(
+                """
+                SELECT job.id, job.document_id
+                FROM knowledge_ingestion_job job
+                JOIN knowledge_document document ON document.id = job.document_id
+                WHERE job.status = 'QUEUED' AND document.status = 'QUEUED'
+                  AND job.id = (
+                      SELECT MAX(latest.id) FROM knowledge_ingestion_job latest
+                      WHERE latest.document_id = job.document_id
+                  )
+                ORDER BY job.created_at, job.id
+                LIMIT ?
+                """,
+                (resultSet, rowNumber) -> new KnowledgeIngestionTask(
+                        resultSet.getLong("id"),
+                        resultSet.getLong("document_id")
+                ),
+                normalizedLimit
         );
     }
 
-    public void markProcessing(long documentId, int progress) {
+    public List<KnowledgeCleanupTask> listCleanupTasks(int limit) {
+        int normalizedLimit = Math.min(Math.max(limit, 1), 500);
+        List<KnowledgeCleanupTask> tasks = jdbcTemplate.query(
+                """
+                SELECT id, document_id, retry_count, status
+                FROM knowledge_ingestion_job
+                WHERE status IN ('CLEANUP_PENDING', 'ROLLBACK_PENDING')
+                  AND (next_retry_at IS NULL OR next_retry_at <= CURRENT_TIMESTAMP(6))
+                ORDER BY COALESCE(next_retry_at, created_at), id
+                LIMIT ?
+                """,
+                (resultSet, rowNumber) -> new KnowledgeCleanupTask(
+                        resultSet.getLong("id"),
+                        resultSet.getLong("document_id"),
+                        List.of(),
+                        resultSet.getInt("retry_count"),
+                        resultSet.getString("status")
+                ),
+                normalizedLimit
+        );
+        return tasks.stream()
+                .map(task -> new KnowledgeCleanupTask(
+                        task.jobId(),
+                        task.documentId(),
+                        listCleanupVectorIds(task.jobId()),
+                        task.retryCount(),
+                        task.status()
+                ))
+                .toList();
+    }
+
+    @Transactional
+    public int requeueInterruptedTasks() {
+        int recovered = jdbcTemplate.update(
+                """
+                UPDATE knowledge_ingestion_job
+                SET status = 'QUEUED', progress = 0, error_message = NULL,
+                    started_at = NULL, completed_at = NULL, updated_at = CURRENT_TIMESTAMP(6)
+                WHERE status = 'PROCESSING'
+                """
+        );
+        jdbcTemplate.update(
+                """
+                UPDATE knowledge_document
+                SET status = 'QUEUED', error_message = NULL, updated_at = CURRENT_TIMESTAMP(6)
+                WHERE status = 'PROCESSING'
+                """
+        );
+        return recovered;
+    }
+
+    @Transactional
+    public boolean claimProcessing(KnowledgeIngestionTask task, int progress) {
+        int claimed = jdbcTemplate.update(
+                """
+                UPDATE knowledge_ingestion_job
+                SET status = 'PROCESSING', progress = ?, started_at = CURRENT_TIMESTAMP(6),
+                    error_message = NULL, completed_at = NULL, updated_at = CURRENT_TIMESTAMP(6)
+                WHERE id = ? AND document_id = ? AND status = 'QUEUED'
+                """,
+                progress,
+                task.jobId(),
+                task.documentId()
+        );
+        if (claimed == 0) {
+            return false;
+        }
         jdbcTemplate.update(
                 """
                 UPDATE knowledge_document
                 SET status = 'PROCESSING', error_message = NULL, updated_at = CURRENT_TIMESTAMP(6)
                 WHERE id = ?
                 """,
-                documentId
+                task.documentId()
         );
-        jdbcTemplate.update(
-                """
-                UPDATE knowledge_ingestion_job
-                SET status = 'PROCESSING', progress = ?, started_at = CURRENT_TIMESTAMP(6),
-                    updated_at = CURRENT_TIMESTAMP(6)
-                WHERE id = ?
-                """,
-                progress,
-                latestJobId(documentId)
-        );
+        return true;
     }
 
-    public void updateProgress(long documentId, int progress) {
+    public void updateProgress(long jobId, int progress) {
         jdbcTemplate.update(
                 """
                 UPDATE knowledge_ingestion_job
@@ -214,12 +336,17 @@ public class KnowledgeRepository {
                 WHERE id = ?
                 """,
                 progress,
-                latestJobId(documentId)
+                jobId
         );
     }
 
     @Transactional
-    public void markReady(long documentId, List<KnowledgeChunkDraft> chunks) {
+    public void commitReady(
+            long jobId,
+            long documentId,
+            List<KnowledgeChunkDraft> chunks,
+            List<String> oldVectorIds
+    ) {
         deleteChunkRows(documentId);
         for (KnowledgeChunkDraft chunk : chunks) {
             jdbcTemplate.update(
@@ -248,18 +375,161 @@ public class KnowledgeRepository {
                 chunks.size(),
                 documentId
         );
+        jdbcTemplate.update("DELETE FROM knowledge_vector_cleanup WHERE job_id = ?", jobId);
+        for (String vectorId : oldVectorIds) {
+            jdbcTemplate.update(
+                    "INSERT INTO knowledge_vector_cleanup (job_id, vector_id) VALUES (?, ?)",
+                    jobId,
+                    vectorId
+            );
+        }
+        if (oldVectorIds.isEmpty()) {
+            markCleanupCompleted(new KnowledgeCleanupTask(
+                    jobId,
+                    documentId,
+                    List.of(),
+                    0,
+                    "CLEANUP_PENDING"
+            ));
+        }
+        else {
+            jdbcTemplate.update(
+                    """
+                    UPDATE knowledge_ingestion_job
+                    SET status = 'CLEANUP_PENDING', progress = 95, retry_count = 0,
+                        next_retry_at = CURRENT_TIMESTAMP(6), error_message = NULL,
+                        completed_at = NULL, updated_at = CURRENT_TIMESTAMP(6)
+                    WHERE id = ?
+                    """,
+                    jobId
+            );
+        }
+    }
+
+    @Transactional
+    public void markCleanupCompleted(KnowledgeCleanupTask task) {
+        jdbcTemplate.update("DELETE FROM knowledge_vector_cleanup WHERE job_id = ?", task.jobId());
+        if ("ROLLBACK_PENDING".equals(task.status())) {
+            jdbcTemplate.update(
+                    """
+                    UPDATE knowledge_ingestion_job
+                    SET status = 'FAILED', next_retry_at = NULL,
+                        completed_at = CURRENT_TIMESTAMP(6), updated_at = CURRENT_TIMESTAMP(6)
+                    WHERE id = ?
+                    """,
+                    task.jobId()
+            );
+        }
+        else {
+            jdbcTemplate.update(
+                    """
+                    UPDATE knowledge_ingestion_job
+                    SET status = 'READY', progress = 100, error_message = NULL,
+                        next_retry_at = NULL, completed_at = CURRENT_TIMESTAMP(6),
+                        updated_at = CURRENT_TIMESTAMP(6)
+                    WHERE id = ?
+                    """,
+                    task.jobId()
+            );
+        }
+    }
+
+    @Transactional
+    public void markRollbackPending(
+            long jobId,
+            long documentId,
+            List<String> vectorIds,
+            String errorMessage,
+            LocalDateTime nextRetryAt
+    ) {
+        String message = errorMessage == null ? "文档处理失败，等待清理向量" : errorMessage;
+        jdbcTemplate.update(
+                """
+                UPDATE knowledge_document
+                SET status = 'FAILED', error_message = ?, updated_at = CURRENT_TIMESTAMP(6)
+                WHERE id = ?
+                """,
+                message,
+                documentId
+        );
+        jdbcTemplate.update("DELETE FROM knowledge_vector_cleanup WHERE job_id = ?", jobId);
+        for (String vectorId : vectorIds) {
+            jdbcTemplate.update(
+                    "INSERT INTO knowledge_vector_cleanup (job_id, vector_id) VALUES (?, ?)",
+                    jobId,
+                    vectorId
+            );
+        }
         jdbcTemplate.update(
                 """
                 UPDATE knowledge_ingestion_job
-                SET status = 'READY', progress = 100, completed_at = CURRENT_TIMESTAMP(6),
-                    updated_at = CURRENT_TIMESTAMP(6)
+                SET status = 'ROLLBACK_PENDING', error_message = ?, retry_count = 0,
+                    next_retry_at = ?, completed_at = NULL, updated_at = CURRENT_TIMESTAMP(6)
                 WHERE id = ?
                 """,
-                latestJobId(documentId)
+                message,
+                Timestamp.valueOf(nextRetryAt),
+                jobId
         );
     }
 
-    public void markFailed(long documentId, String errorMessage) {
+    public void markCleanupRetry(
+            long jobId,
+            String errorMessage,
+            LocalDateTime nextRetryAt
+    ) {
+        jdbcTemplate.update(
+                """
+                UPDATE knowledge_ingestion_job
+                SET retry_count = retry_count + 1,
+                    error_message = ?, next_retry_at = ?, updated_at = CURRENT_TIMESTAMP(6)
+                WHERE id = ?
+                """,
+                errorMessage,
+                Timestamp.valueOf(nextRetryAt),
+                jobId
+        );
+    }
+
+    public List<KnowledgeDocument> listReadyDocumentsAfterId(long afterId, int limit) {
+        int normalizedLimit = Math.min(Math.max(limit, 1), 500);
+        return jdbcTemplate.query(
+                """
+                SELECT id, knowledge_base_id, file_name, content_type, storage_path, status
+                FROM knowledge_document
+                WHERE status = 'READY' AND id > ?
+                ORDER BY id
+                LIMIT ?
+                """,
+                (resultSet, rowNumber) -> new KnowledgeDocument(
+                        resultSet.getLong("id"),
+                        resultSet.getLong("knowledge_base_id"),
+                        resultSet.getString("file_name"),
+                        resultSet.getString("content_type"),
+                        Path.of(resultSet.getString("storage_path")),
+                        resultSet.getString("status")
+                ),
+                afterId,
+                normalizedLimit
+        );
+    }
+
+    public Set<Path> listStoragePaths() {
+        return jdbcTemplate.query(
+                "SELECT storage_path FROM knowledge_document",
+                (resultSet, rowNumber) -> Path.of(resultSet.getString("storage_path"))
+                        .toAbsolutePath()
+                        .normalize()
+        ).stream().collect(Collectors.toUnmodifiableSet());
+    }
+
+    @Transactional
+    public void markReconciliationFailed(long documentId, String errorMessage) {
+        long jobId = createJob(documentId);
+        markFailed(jobId, documentId, errorMessage);
+    }
+
+    public void markFailed(long jobId, long documentId, String errorMessage) {
         String message = errorMessage == null ? "文档处理失败" : errorMessage;
         jdbcTemplate.update(
                 """
@@ -278,7 +548,7 @@ public class KnowledgeRepository {
                 WHERE id = ?
                 """,
                 message,
-                latestJobId(documentId)
+                jobId
         );
     }
 
@@ -287,6 +557,29 @@ public class KnowledgeRepository {
                 "SELECT vector_id FROM knowledge_chunk WHERE document_id = ? ORDER BY chunk_index",
                 (resultSet, rowNumber) -> resultSet.getString("vector_id"),
                 documentId
+        );
+    }
+
+    public List<String> listPendingCleanupVectorIds(long documentId) {
+        return jdbcTemplate.query(
+                """
+                SELECT cleanup.vector_id
+                FROM knowledge_vector_cleanup cleanup
+                JOIN knowledge_ingestion_job job ON job.id = cleanup.job_id
+                WHERE job.document_id = ?
+                  AND job.status IN ('CLEANUP_PENDING', 'ROLLBACK_PENDING')
+                ORDER BY cleanup.id
+                """,
+                (resultSet, rowNumber) -> resultSet.getString("vector_id"),
+                documentId
+        );
+    }
+
+    private List<String> listCleanupVectorIds(long jobId) {
+        return jdbcTemplate.query(
+                "SELECT vector_id FROM knowledge_vector_cleanup WHERE job_id = ? ORDER BY id",
+                (resultSet, rowNumber) -> resultSet.getString("vector_id"),
+                jobId
         );
     }
 
@@ -362,18 +655,6 @@ public class KnowledgeRepository {
                 slug
         );
         return count != null && count > 0;
-    }
-
-    private long latestJobId(long documentId) {
-        List<Long> ids = jdbcTemplate.query(
-                "SELECT id FROM knowledge_ingestion_job WHERE document_id = ? ORDER BY id DESC LIMIT 1",
-                (resultSet, rowNumber) -> resultSet.getLong("id"),
-                documentId
-        );
-        if (ids.isEmpty()) {
-            throw new IllegalStateException("未找到文档处理任务: " + documentId);
-        }
-        return ids.getFirst();
     }
 
     private String createSlug(String name) {

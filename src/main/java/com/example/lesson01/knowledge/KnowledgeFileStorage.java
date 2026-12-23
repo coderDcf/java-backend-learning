@@ -8,10 +8,12 @@ import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.time.Instant;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.Locale;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
@@ -78,6 +80,29 @@ public class KnowledgeFileStorage {
         }
         catch (IOException error) {
             throw new IllegalStateException("文档文件删除失败", error);
+        }
+    }
+
+    public List<Path> listStoredFilesOlderThan(Instant cutoff) {
+        if (!Files.isDirectory(root)) {
+            return List.of();
+        }
+        try (var paths = Files.walk(root)) {
+            return paths
+                    .filter(Files::isRegularFile)
+                    .filter(path -> {
+                        try {
+                            return Files.getLastModifiedTime(path).toInstant().isBefore(cutoff);
+                        }
+                        catch (IOException error) {
+                            return false;
+                        }
+                    })
+                    .map(path -> path.toAbsolutePath().normalize())
+                    .toList();
+        }
+        catch (IOException error) {
+            throw new IllegalStateException("扫描知识文档存储目录失败", error);
         }
     }
 

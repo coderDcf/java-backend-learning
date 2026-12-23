@@ -14,20 +14,20 @@ import java.util.List;
 public class KnowledgeService {
     private final KnowledgeRepository repository;
     private final KnowledgeFileStorage fileStorage;
-    private final KnowledgeIngestionService ingestionService;
+    private final KnowledgeTaskDispatcher taskDispatcher;
     private final KnowledgeVectorIndex vectorIndex;
     private final KnowledgeProperties properties;
 
     public KnowledgeService(
             KnowledgeRepository repository,
             KnowledgeFileStorage fileStorage,
-            KnowledgeIngestionService ingestionService,
+            KnowledgeTaskDispatcher taskDispatcher,
             KnowledgeVectorIndex vectorIndex,
             KnowledgeProperties properties
     ) {
         this.repository = repository;
         this.fileStorage = fileStorage;
-        this.ingestionService = ingestionService;
+        this.taskDispatcher = taskDispatcher;
         this.vectorIndex = vectorIndex;
         this.properties = properties;
     }
@@ -68,20 +68,29 @@ public class KnowledgeService {
             fileStorage.delete(path);
             throw error;
         }
-        ingestionService.ingestAsync(documentId);
+        taskDispatcher.submitDocument(documentId);
         return findSummary(knowledgeBaseId, documentId);
     }
 
     public KnowledgeDocumentSummary reindex(long knowledgeBaseId, long documentId) {
-        requireOwnedDocument(knowledgeBaseId, documentId);
-        repository.createJob(documentId);
-        ingestionService.ingestAsync(documentId);
+        KnowledgeDocument document = requireOwnedDocument(knowledgeBaseId, documentId);
+        if ("QUEUED".equals(document.status()) || "PROCESSING".equals(document.status())) {
+            throw new IllegalStateException("知识文档正在处理中");
+        }
+        KnowledgeIngestionTask task = repository.queueReindex(documentId);
+        taskDispatcher.submit(task);
         return findSummary(knowledgeBaseId, documentId);
     }
 
     public void deleteDocument(long knowledgeBaseId, long documentId) {
         KnowledgeDocument document = requireOwnedDocument(knowledgeBaseId, documentId);
-        vectorIndex.delete(repository.listVectorIds(documentId));
+        List<String> vectorIds = java.util.stream.Stream.concat(
+                        repository.listVectorIds(documentId).stream(),
+                        repository.listPendingCleanupVectorIds(documentId).stream()
+                )
+                .distinct()
+                .toList();
+        vectorIndex.delete(vectorIds);
         repository.deleteDocumentRows(documentId);
         fileStorage.delete(document.storagePath());
     }

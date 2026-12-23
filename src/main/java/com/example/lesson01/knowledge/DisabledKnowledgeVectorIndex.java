@@ -4,6 +4,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
+import java.util.Set;
 
 @Component
 @ConditionalOnProperty(
@@ -20,6 +21,11 @@ public class DisabledKnowledgeVectorIndex implements KnowledgeVectorIndex {
 
     @Override
     public void delete(List<String> vectorIds) {
+    }
+
+    @Override
+    public Set<String> existingIds(List<String> vectorIds) {
+        return Set.copyOf(vectorIds);
     }
 
     @Override
