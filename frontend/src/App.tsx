@@ -42,7 +42,7 @@ const PAGE_SUMMARIES: Record<PageKey, { title: string; description: string }> = 
   },
   mcp: {
     title: 'MCP 管理',
-    description: '配置远程 MCP 服务、鉴权引用和连接状态。',
+    description: '配置远程 MCP 服务、鉴权方式和连接状态。',
   },
   tools: {
     title: '工具管理',

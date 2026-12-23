@@ -150,7 +150,9 @@ public class McpServerRegistry {
             throw new IllegalArgumentException("MCP 服务不存在或已停用: " + serverKey);
         }
         if (!isConfigured(server)) {
-            throw new IllegalStateException("MCP 服务缺少凭证环境变量: " + server.credentialRef());
+            throw new IllegalStateException(
+                    "MCP 服务缺少凭证环境变量: " + McpServerConfig.DEFAULT_CREDENTIAL_REF
+            );
         }
         try {
             return connections.computeIfAbsent(serverKey, ignored -> connect(serverKey, server));
@@ -195,7 +197,7 @@ public class McpServerRegistry {
         if (!"BEARER".equals(server.authType())) {
             return null;
         }
-        String value = environment.getProperty(server.credentialRef());
+        String value = environment.getProperty(McpServerConfig.DEFAULT_CREDENTIAL_REF);
         return value == null || value.isBlank() ? null : value;
     }
 

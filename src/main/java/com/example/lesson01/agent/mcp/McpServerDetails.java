@@ -9,7 +9,6 @@ public record McpServerDetails(
         String endpoint,
         String transport,
         String authType,
-        String credentialRef,
         boolean enabled,
         boolean configured,
         int agentCount,

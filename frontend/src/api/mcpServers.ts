@@ -7,7 +7,6 @@ export interface McpServerDetails {
   endpoint: string
   transport: 'STREAMABLE_HTTP'
   authType: 'NONE' | 'BEARER'
-  credentialRef: string | null
   enabled: boolean
   configured: boolean
   agentCount: number
@@ -21,7 +20,6 @@ export interface McpServerInput {
   endpoint: string
   transport: 'STREAMABLE_HTTP'
   authType: 'NONE' | 'BEARER'
-  credentialRef?: string | null
   enabled: boolean
 }
 

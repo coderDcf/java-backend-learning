@@ -69,7 +69,6 @@ export function McpServerManagement() {
   const { message } = AntdApp.useApp()
   const [form] = Form.useForm<McpServerInput>()
   const [toolForm] = Form.useForm<Record<string, unknown>>()
-  const authType = Form.useWatch('authType', form)
   const [servers, setServers] = useState<McpServerDetails[]>([])
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -119,7 +118,6 @@ export function McpServerManagement() {
         endpoint: editingServer.endpoint,
         transport: editingServer.transport,
         authType: editingServer.authType,
-        credentialRef: editingServer.credentialRef,
         enabled: editingServer.enabled,
       })
       return
@@ -131,7 +129,6 @@ export function McpServerManagement() {
       endpoint: '',
       transport: 'STREAMABLE_HTTP',
       authType: 'NONE',
-      credentialRef: null,
       enabled: true,
     })
   }, [editingServer, editorOpen, form])
@@ -174,13 +171,9 @@ export function McpServerManagement() {
 
     setSaving(true)
     try {
-      const input: McpServerInput = {
-        ...values,
-        credentialRef: values.authType === 'BEARER' ? values.credentialRef?.trim() : null,
-      }
       const saved = editingServer
-        ? await updateMcpServer(editingServer.id, input)
-        : await createMcpServer(input)
+        ? await updateMcpServer(editingServer.id, values)
+        : await createMcpServer(values)
       setServers((current) => editingServer
         ? current.map((server) => server.id === saved.id ? saved : server)
         : [saved, ...current])
@@ -303,7 +296,7 @@ export function McpServerManagement() {
         <Space orientation="vertical" size={3}>
           <Text>Streamable HTTP</Text>
           <Text type="secondary">
-            {server.authType === 'BEARER' ? `Bearer · ${server.credentialRef}` : '无需鉴权'}
+            {server.authType === 'BEARER' ? 'Bearer Token' : '无需鉴权'}
           </Text>
         </Space>
       ),
@@ -348,7 +341,7 @@ export function McpServerManagement() {
         <Space size={2}>
           <Tooltip title={!server.enabled
             ? '请先启用服务'
-            : !server.configured ? '凭证环境变量尚未配置' : '测试连接'}>
+            : !server.configured ? 'EMBEDDING_API_KEY 尚未配置' : '测试连接'}>
             <span>
               <Button
                 type="text"
@@ -538,19 +531,6 @@ export function McpServerManagement() {
             </Form.Item>
           </div>
 
-          {authType === 'BEARER' && (
-            <Form.Item
-              label="凭证环境变量"
-              name="credentialRef"
-              extra="填写环境变量名，不要填写真实 Token"
-              rules={[
-                { required: true, whitespace: true, message: '请输入凭证环境变量名' },
-                { pattern: /^[A-Za-z_][A-Za-z0-9_.-]*$/, message: '环境变量名格式不正确' },
-              ]}
-            >
-              <Input placeholder="DASHSCOPE_API_KEY" />
-            </Form.Item>
-          )}
         </Form>
       </Modal>
 

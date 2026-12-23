@@ -16,7 +16,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest
+@SpringBootTest(properties = "EMBEDDING_API_KEY=")
 @AutoConfigureMockMvc
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class McpServerControllerTest {
@@ -53,14 +53,13 @@ class McpServerControllerTest {
                                   "endpoint": "https://example.com/mcp",
                                   "transport": "STREAMABLE_HTTP",
                                   "authType": "BEARER",
-                                  "credentialRef": "MISSING_TEST_MCP_KEY",
                                   "enabled": true
                                 }
                                 """))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.name").value("内部文档服务"))
                 .andExpect(jsonPath("$.data.authType").value("BEARER"))
-                .andExpect(jsonPath("$.data.credentialRef").value("MISSING_TEST_MCP_KEY"))
+                .andExpect(jsonPath("$.data.credentialRef").doesNotExist())
                 .andExpect(jsonPath("$.data.configured").value(false));
 
         mockMvc.perform(patch("/api/mcp-servers/status").param("serverId", String.valueOf(serverId))
@@ -90,7 +89,7 @@ class McpServerControllerTest {
     }
 
     @Test
-    void shouldValidateCredentialsAndProtectBoundServer() throws Exception {
+    void shouldUseDefaultCredentialAndProtectBoundServer() throws Exception {
         mockMvc.perform(post("/api/mcp-servers")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -103,8 +102,10 @@ class McpServerControllerTest {
                                   "enabled": true
                                 }
                                 """))
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.message").value("Bearer 鉴权需要填写凭证环境变量名"));
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.authType").value("BEARER"))
+                .andExpect(jsonPath("$.data.credentialRef").doesNotExist())
+                .andExpect(jsonPath("$.data.configured").value(false));
 
         long webSearchId = findServerId("web-search");
         mockMvc.perform(delete("/api/mcp-servers").param("serverId", String.valueOf(webSearchId)))

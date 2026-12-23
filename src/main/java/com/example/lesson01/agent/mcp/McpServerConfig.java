@@ -15,4 +15,5 @@ public record McpServerConfig(
         LocalDateTime createdAt,
         LocalDateTime updatedAt
 ) {
+    public static final String DEFAULT_CREDENTIAL_REF = "EMBEDDING_API_KEY";
 }

@@ -120,16 +120,9 @@ public class McpServerService {
     private NormalizedRequest normalize(McpServerRequest request) {
         String endpoint = normalizeEndpoint(request.endpoint());
         String authType = request.authType().strip().toUpperCase(Locale.ROOT);
-        String credentialRef = normalizeNullable(request.credentialRef());
-        if ("BEARER".equals(authType) && credentialRef == null) {
-            throw new IllegalArgumentException("Bearer 鉴权需要填写凭证环境变量名");
-        }
-        if (credentialRef != null && !credentialRef.matches("[A-Za-z_][A-Za-z0-9_.-]*")) {
-            throw new IllegalArgumentException("凭证环境变量名格式不正确");
-        }
-        if ("NONE".equals(authType)) {
-            credentialRef = null;
-        }
+        String credentialRef = "BEARER".equals(authType)
+                ? McpServerConfig.DEFAULT_CREDENTIAL_REF
+                : null;
         return new NormalizedRequest(
                 request.name().strip(),
                 endpoint,
@@ -153,10 +146,6 @@ public class McpServerService {
         }
     }
 
-    private String normalizeNullable(String value) {
-        return value == null || value.isBlank() ? null : value.strip();
-    }
-
     private McpServerDetails toDetails(McpServerConfig server) {
         return new McpServerDetails(
                 server.id(),
@@ -165,7 +154,6 @@ public class McpServerService {
                 server.endpoint(),
                 server.transport(),
                 server.authType(),
-                server.credentialRef(),
                 server.enabled(),
                 registry.isConfigured(server),
                 server.agentCount(),

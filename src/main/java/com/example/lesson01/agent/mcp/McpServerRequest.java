@@ -25,8 +25,6 @@ public record McpServerRequest(
         @NotBlank(message = "MCP 鉴权方式不能为空")
         @Pattern(regexp = "NONE|BEARER", message = "MCP 鉴权方式不正确")
         String authType,
-        @Size(max = 120, message = "凭证环境变量名不能超过 120 个字符")
-        String credentialRef,
         @NotNull(message = "MCP 服务状态不能为空")
         Boolean enabled
 ) {
