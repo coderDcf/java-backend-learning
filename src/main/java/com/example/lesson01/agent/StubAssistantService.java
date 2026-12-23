@@ -3,6 +3,7 @@ package com.example.lesson01.agent;
 import com.example.lesson01.agent.history.ChatPromptMessage;
 import com.example.lesson01.agent.runtime.AgentRuntimeConfig;
 import com.example.lesson01.agent.tool.LocalToolRegistry;
+import com.example.lesson01.agent.tool.AgentToolRegistry;
 import com.example.lesson01.agent.tool.ToolCallEvent;
 import com.example.lesson01.agent.tool.ToolRunContext;
 import com.example.lesson01.evaluation.EvaluationTraceContext;
@@ -24,15 +25,18 @@ import java.util.function.Function;
 @ConditionalOnProperty(name = "app.ai.provider", havingValue = "stub", matchIfMissing = true)
 public class StubAssistantService implements AssistantService {
     private final LocalToolRegistry localToolRegistry;
+    private final AgentToolRegistry agentToolRegistry;
     private final ObjectMapper objectMapper;
     private final EvaluationTraceService evaluationTraceService;
 
     public StubAssistantService(
             LocalToolRegistry localToolRegistry,
+            AgentToolRegistry agentToolRegistry,
             ObjectMapper objectMapper,
             EvaluationTraceService evaluationTraceService
     ) {
         this.localToolRegistry = localToolRegistry;
+        this.agentToolRegistry = agentToolRegistry;
         this.objectMapper = objectMapper;
         this.evaluationTraceService = evaluationTraceService;
     }
@@ -56,7 +60,7 @@ public class StubAssistantService implements AssistantService {
                 "stream", true,
                 "messages", messages,
                 "skills", agent.skills(),
-                "tools", localToolRegistry.definitions(agent.toolNames())
+                "tools", agentToolRegistry.definitions(agent.toolNames(), agent.mcpServerKeys())
         ));
         String position = findPosition(message);
         if (position != null && agent.toolNames().contains("get_lol_position_guide")) {
@@ -225,6 +229,8 @@ public class StubAssistantService implements AssistantService {
             EvaluationTraceContext trace
     ) {
         java.util.concurrent.atomic.AtomicInteger chunkIndex = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicInteger characterCount = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicBoolean responseStarted = new java.util.concurrent.atomic.AtomicBoolean();
         return Flux.concat(
                 Flux.just(AssistantReplyEvent.reasoningDelta("正在分析问题，并选择合适的信息来源。")),
                 reply
@@ -233,13 +239,25 @@ public class StubAssistantService implements AssistantService {
                 return;
             }
             int index = chunkIndex.incrementAndGet();
-            evaluationTraceService.record(
-                    trace,
-                    "MODEL_RESPONSE_CHUNK",
-                    "model",
-                    "收到本地模型响应块 " + index,
-                    Map.of("chunkIndex", index, "text", event.content())
-            );
-        });
+            characterCount.addAndGet(event.content().length());
+            if (responseStarted.compareAndSet(false, true)) {
+                evaluationTraceService.record(
+                        trace,
+                        "MODEL_RESPONSE_STARTED",
+                        "model",
+                        "本地模型开始返回响应",
+                        Map.of("firstChunkIndex", index)
+                );
+            }
+        }).doOnComplete(() -> evaluationTraceService.record(
+                trace,
+                "MODEL_RESPONSE_COMPLETED",
+                "model",
+                "本地模型响应接收完成",
+                Map.of(
+                        "chunkCount", chunkIndex.get(),
+                        "responseCharacters", characterCount.get()
+                )
+        ));
     }
 }

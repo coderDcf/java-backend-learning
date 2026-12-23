@@ -66,6 +66,33 @@ function prettyJson(value: string): string {
   }
 }
 
+function compactTraceEvents(events: EvaluationTraceEvent[]): EvaluationTraceEvent[] {
+  const chunks = events.filter((event) => event.eventType === 'MODEL_RESPONSE_CHUNK')
+  if (chunks.length <= 1) return events
+
+  const firstChunk = chunks[0]
+  const lastChunk = chunks[chunks.length - 1]
+  const summary: EvaluationTraceEvent = {
+    ...firstChunk,
+    eventType: 'MODEL_RESPONSE_CHUNKS',
+    title: `模型流式响应（${chunks.length} 个分块）`,
+    payloadJson: JSON.stringify({
+      compacted: true,
+      chunkCount: chunks.length,
+      firstSequence: firstChunk.sequence,
+      lastSequence: lastChunk.sequence,
+      message: '分块事件已折叠，完整回答请查看模型回答。',
+    }),
+  }
+  let inserted = false
+  return events.flatMap((event) => {
+    if (event.eventType !== 'MODEL_RESPONSE_CHUNK') return [event]
+    if (inserted) return []
+    inserted = true
+    return [summary]
+  })
+}
+
 function eventTone(eventType: string): string {
   if (eventType === 'TURN_CANCELLED') return 'cancelled'
   if (eventType.includes('FAILED') || eventType === 'ERROR') return 'error'
@@ -127,21 +154,26 @@ export function EvaluationWorkbench() {
   const [rawDrawerOpen, setRawDrawerOpen] = useState(false)
   const runsRequestId = useRef(0)
   const detailRequestId = useRef(0)
+  const runsAbortController = useRef<AbortController | null>(null)
   const detailRef = useRef<HTMLElement>(null)
 
   const loadRuns = useCallback(async () => {
     const requestId = ++runsRequestId.current
+    runsAbortController.current?.abort()
     if (selectedAgentId === null) {
+      runsAbortController.current = null
       setRuns([])
       setSelectedRunId(null)
       setDetails(null)
       setLoadingRuns(false)
       return
     }
+    const controller = new AbortController()
+    runsAbortController.current = controller
     setLoadingRuns(true)
     setError(null)
     try {
-      const nextRuns = await getEvaluationRuns(selectedAgentId)
+      const nextRuns = await getEvaluationRuns(selectedAgentId, controller.signal)
       if (requestId !== runsRequestId.current) return
       setRuns(nextRuns)
       setSelectedRunId((current) => (
@@ -150,15 +182,18 @@ export function EvaluationWorkbench() {
           : (nextRuns[0]?.id ?? null)
       ))
     } catch (loadError) {
+      if (loadError instanceof DOMException && loadError.name === 'AbortError') return
       if (requestId === runsRequestId.current) {
         setError(loadError instanceof Error ? loadError.message : '评测运行加载失败')
       }
     } finally {
+      if (runsAbortController.current === controller) runsAbortController.current = null
       if (requestId === runsRequestId.current) setLoadingRuns(false)
     }
   }, [selectedAgentId])
 
   useEffect(() => {
+    runsAbortController.current?.abort()
     runsRequestId.current += 1
     detailRequestId.current += 1
     setRuns([])
@@ -169,6 +204,8 @@ export function EvaluationWorkbench() {
     setRunsDrawerOpen(false)
     setRawDrawerOpen(false)
   }, [selectedAgentId])
+
+  useEffect(() => () => runsAbortController.current?.abort(), [])
 
   useEffect(() => {
     void loadRuns()
@@ -182,8 +219,9 @@ export function EvaluationWorkbench() {
       setLoadingDetails(false)
       return
     }
+    const controller = new AbortController()
     setLoadingDetails(true)
-    void getEvaluationRun(selectedAgentId, selectedRunId)
+    void getEvaluationRun(selectedAgentId, selectedRunId, controller.signal)
       .then((nextDetails) => {
         if (requestId !== detailRequestId.current) return
         setDetails(nextDetails)
@@ -191,13 +229,15 @@ export function EvaluationWorkbench() {
         setError(null)
       })
       .catch((loadError) => {
+        if (loadError instanceof DOMException && loadError.name === 'AbortError') return
         if (requestId !== detailRequestId.current) return
         setDetails(null)
         setError(loadError instanceof Error ? loadError.message : '评测详情加载失败')
       })
       .finally(() => {
-        if (requestId === detailRequestId.current) setLoadingDetails(false)
+        if (!controller.signal.aborted && requestId === detailRequestId.current) setLoadingDetails(false)
       })
+    return () => controller.abort()
   }, [selectedAgentId, selectedRunId])
 
   useEffect(() => {
@@ -222,9 +262,17 @@ export function EvaluationWorkbench() {
     })
   }, [query, runs, statusFilter])
 
-  const selectedEvent = details?.events.find((event) => event.id === selectedEventId)
-    ?? details?.events[0]
+  const timelineEvents = useMemo(
+    () => compactTraceEvents(details?.events ?? []),
+    [details?.events],
+  )
+  const selectedEvent = timelineEvents.find((event) => event.id === selectedEventId)
+    ?? timelineEvents[0]
     ?? null
+  const selectedPayload = useMemo(
+    () => selectedEvent === null ? '' : prettyJson(selectedEvent.payloadJson),
+    [selectedEvent],
+  )
   const completedCount = runs.filter((run) => run.status === 'COMPLETED').length
   const cancelledCount = runs.filter((run) => run.status === 'CANCELLED').length
   const failedCount = runs.filter((run) => run.status === 'FAILED').length
@@ -247,7 +295,7 @@ export function EvaluationWorkbench() {
   const copyRawData = async () => {
     if (selectedEvent === null) return
     try {
-      await navigator.clipboard.writeText(prettyJson(selectedEvent.payloadJson))
+      await navigator.clipboard.writeText(selectedPayload)
       void message.success('原始数据已复制')
     } catch {
       void message.error('浏览器未允许复制，请手动选择文本')
@@ -311,7 +359,7 @@ export function EvaluationWorkbench() {
             <Text>{selectedEvent.title}</Text>
             <Text type="secondary">序号 {selectedEvent.sequence} · +{formatDuration(selectedEvent.offsetMs)}</Text>
           </div>
-          <pre>{prettyJson(selectedEvent.payloadJson)}</pre>
+          <pre>{selectedPayload}</pre>
         </>
       )}
     </div>
@@ -438,10 +486,14 @@ export function EvaluationWorkbench() {
 
                 <div className="evaluation-timeline-heading">
                   <Text strong>执行时间线</Text>
-                  <Text type="secondary">{details.events.length} 个事件</Text>
+                  <Text type="secondary">
+                    {timelineEvents.length === details.events.length
+                      ? `${timelineEvents.length} 个事件`
+                      : `显示 ${timelineEvents.length} / ${details.events.length} 个事件`}
+                  </Text>
                 </div>
                 <div className="evaluation-timeline">
-                  {details.events.map((event) => (
+                  {timelineEvents.map((event) => (
                     <button
                       className={`evaluation-event is-${eventTone(event.eventType)}${event.id === selectedEvent?.id ? ' is-selected' : ''}`}
                       key={event.id}

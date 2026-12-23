@@ -146,7 +146,7 @@ Flyway 会自动执行 `src/main/resources/db/migration` 中的迁移。未启�
 - `GET /api/agents/status?agentId={agentId}`：查看 Agent 的 provider、模型名和配置状态。
 - `POST /api/agents/messages?agentId={agentId}`：向指定 Agent 发送消息，返回 `text/event-stream`。
 - `POST /api/agents/messages/cancel?agentId={agentId}&sessionId={sessionId}&taskId={taskId}`：终止指定回答及上游模型流。
-- `GET /api/agents/sessions?agentId={agentId}`：读取指定 Agent 的历史会话列表。
+- `GET /api/agents/sessions?agentId={agentId}&page={page}&pageSize=20`：分页读取指定 Agent 的历史会话标题。
 - `GET /api/agents/sessions/messages?agentId={agentId}&sessionId={sessionId}`：读取指定 Agent 的会话消息。
 - `DELETE /api/agents/sessions?agentId={agentId}&sessionId={sessionId}`：删除指定 Agent 的会话及关联记录。
 - `GET /api/agents/tools?agentId={agentId}`：读取指定 Agent 当前可用的工具。

@@ -40,6 +40,7 @@ public class AgentRuntimeService {
                 agent.ragContextTokenBudget(),
                 agent.knowledgeBaseIds(),
                 agent.toolNames(),
+                agent.mcpServerKeys(),
                 skillService.activeForAgent(agent.id())
         );
     }

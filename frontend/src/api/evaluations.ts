@@ -45,11 +45,12 @@ interface ApiResponse<T> {
   data: T
 }
 
-async function request<T>(url: string): Promise<T> {
+async function request<T>(url: string, signal?: AbortSignal): Promise<T> {
   let response: Response
   try {
-    response = await fetch(url)
-  } catch {
+    response = await fetch(url, { signal })
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') throw error
     throw new Error('无法连接后端服务，请确认 Spring Boot 已启动')
   }
 
@@ -60,10 +61,17 @@ async function request<T>(url: string): Promise<T> {
   return body.data
 }
 
-export function getEvaluationRuns(agentId: number): Promise<EvaluationRunSummary[]> {
-  return request<EvaluationRunSummary[]>(apiUrl('/api/evaluations/runs', { agentId }))
+export function getEvaluationRuns(
+  agentId: number,
+  signal?: AbortSignal,
+): Promise<EvaluationRunSummary[]> {
+  return request<EvaluationRunSummary[]>(apiUrl('/api/evaluations/runs', { agentId, limit: 100 }), signal)
 }
 
-export function getEvaluationRun(agentId: number, runId: number): Promise<EvaluationRunDetails> {
-  return request<EvaluationRunDetails>(apiUrl('/api/evaluations/runs', { agentId, runId }))
+export function getEvaluationRun(
+  agentId: number,
+  runId: number,
+  signal?: AbortSignal,
+): Promise<EvaluationRunDetails> {
+  return request<EvaluationRunDetails>(apiUrl('/api/evaluations/runs', { agentId, runId }), signal)
 }

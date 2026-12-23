@@ -336,8 +336,55 @@ class AssistantControllerTest {
 
         mockMvc.perform(get("/api/agents/sessions").param("agentId", "1"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data[0].sessionId").value("session-test-0001"))
-                .andExpect(jsonPath("$.data[0].messageCount").value(4));
+                .andExpect(jsonPath("$.data.items[0].sessionId").value("session-test-0001"))
+                .andExpect(jsonPath("$.data.items[0].messageCount").value(4))
+                .andExpect(jsonPath("$.data.page").value(1))
+                .andExpect(jsonPath("$.data.pageSize").value(20));
+    }
+
+    @Test
+    void shouldPaginateConversationTitlesTwentyAtATime() throws Exception {
+        jdbcTemplate.update(
+                """
+                INSERT INTO agent_config (slug, name, system_prompt, model_name, active)
+                VALUES (?, ?, ?, ?, TRUE)
+                """,
+                "session-pagination-agent",
+                "会话分页助手",
+                "你是会话分页测试助手。",
+                "qwen3.7-plus"
+        );
+        long agentId = jdbcTemplate.queryForObject(
+                "SELECT id FROM agent_config WHERE slug = ?",
+                Long.class,
+                "session-pagination-agent"
+        );
+        for (int index = 1; index <= 21; index++) {
+            jdbcTemplate.update(
+                    "INSERT INTO conversation (agent_id, session_id, title) VALUES (?, ?, ?)",
+                    agentId,
+                    "session-page-" + String.format("%04d", index),
+                    "会话标题 " + index
+            );
+        }
+
+        mockMvc.perform(get("/api/agents/sessions")
+                        .param("agentId", String.valueOf(agentId))
+                        .param("page", "1")
+                        .param("pageSize", "20"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items.length()").value(20))
+                .andExpect(jsonPath("$.data.items[0].title").isString())
+                .andExpect(jsonPath("$.data.items[0].lastMessage").doesNotExist())
+                .andExpect(jsonPath("$.data.hasMore").value(true));
+
+        mockMvc.perform(get("/api/agents/sessions")
+                        .param("agentId", String.valueOf(agentId))
+                        .param("page", "2")
+                        .param("pageSize", "20"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items.length()").value(1))
+                .andExpect(jsonPath("$.data.hasMore").value(false));
     }
 
     @Test

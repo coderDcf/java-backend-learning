@@ -34,6 +34,7 @@ public record CreateAgentRequest(
         Integer ragContextTokenBudget,
         List<Long> knowledgeBaseIds,
         List<String> toolNames,
+        List<String> mcpServerKeys,
         List<Long> skillIds,
         @NotNull(message = "Agent 状态不能为空")
         Boolean active

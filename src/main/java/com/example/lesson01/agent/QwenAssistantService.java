@@ -3,7 +3,7 @@ package com.example.lesson01.agent;
 import com.example.lesson01.agent.history.ChatPromptMessage;
 import com.example.lesson01.agent.runtime.AgentRuntimeConfig;
 import com.example.lesson01.agent.skill.SkillPromptComposer;
-import com.example.lesson01.agent.tool.LocalToolRegistry;
+import com.example.lesson01.agent.tool.AgentToolRegistry;
 import com.example.lesson01.agent.tool.ToolCallEvent;
 import com.example.lesson01.agent.tool.ToolRunContext;
 import com.example.lesson01.evaluation.EvaluationTraceContext;
@@ -30,6 +30,7 @@ import java.util.List;
 import java.util.ArrayList;
 import java.util.Map;
 import java.util.LinkedHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -40,7 +41,7 @@ public class QwenAssistantService implements AssistantService {
 
     private final ChatClient chatClient;
     private final AgentProperties properties;
-    private final LocalToolRegistry localToolRegistry;
+    private final AgentToolRegistry agentToolRegistry;
     private final KnowledgeService knowledgeService;
     private final KnowledgeProperties knowledgeProperties;
     private final KnowledgeRetrievalGate knowledgeRetrievalGate;
@@ -52,7 +53,7 @@ public class QwenAssistantService implements AssistantService {
     public QwenAssistantService(
             ChatClient.Builder chatClientBuilder,
             AgentProperties properties,
-            LocalToolRegistry localToolRegistry,
+            AgentToolRegistry agentToolRegistry,
             KnowledgeService knowledgeService,
             KnowledgeProperties knowledgeProperties,
             KnowledgeRetrievalGate knowledgeRetrievalGate,
@@ -62,7 +63,7 @@ public class QwenAssistantService implements AssistantService {
     ) {
         this.chatClient = chatClientBuilder.build();
         this.properties = properties;
-        this.localToolRegistry = localToolRegistry;
+        this.agentToolRegistry = agentToolRegistry;
         this.knowledgeService = knowledgeService;
         this.knowledgeProperties = knowledgeProperties;
         this.knowledgeRetrievalGate = knowledgeRetrievalGate;
@@ -175,6 +176,9 @@ public class QwenAssistantService implements AssistantService {
         );
         AtomicReference<TokenUsageDetails> tokenUsage = new AtomicReference<>();
         AtomicInteger responseChunkIndex = new AtomicInteger();
+        AtomicInteger responseCharacterCount = new AtomicInteger();
+        AtomicInteger reasoningCharacterCount = new AtomicInteger();
+        AtomicBoolean responseStarted = new AtomicBoolean();
 
         Flux<AssistantReplyEvent> modelEvents = chatClient.prompt()
                 .system(systemPrompt)
@@ -183,7 +187,7 @@ public class QwenAssistantService implements AssistantService {
                         .model(model)
                         .streamUsage(true)
                         .build())
-                .toolCallbacks(localToolRegistry.callbacks(agent.toolNames()))
+                .toolCallbacks(agentToolRegistry.callbacks(agent.toolNames(), agent.mcpServerKeys()))
                 .toolContext(Map.of(ToolRunContext.CONTEXT_KEY, toolRunContext))
                 .stream()
                 .chatResponse()
@@ -195,18 +199,31 @@ public class QwenAssistantService implements AssistantService {
                 ))
                 .doOnNext(response -> {
                     int chunkIndex = responseChunkIndex.incrementAndGet();
-                    evaluationTraceService.record(
-                            trace,
-                            "MODEL_RESPONSE_CHUNK",
-                            "model",
-                            "收到模型响应块 " + chunkIndex,
-                            Map.of(
-                                    "chunkIndex", chunkIndex,
-                                    "text", responseContent(response),
-                                    "chatResponse", response
-                            )
-                    );
+                    String content = responseContent(response);
+                    String reasoningContent = responseReasoningContent(response);
+                    responseCharacterCount.addAndGet(content.length());
+                    reasoningCharacterCount.addAndGet(reasoningContent.length());
+                    if (responseStarted.compareAndSet(false, true)) {
+                        evaluationTraceService.record(
+                                trace,
+                                "MODEL_RESPONSE_STARTED",
+                                "model",
+                                "模型开始返回流式响应",
+                                Map.of("firstChunkIndex", chunkIndex)
+                        );
+                    }
                 })
+                .doOnComplete(() -> evaluationTraceService.record(
+                        trace,
+                        "MODEL_RESPONSE_COMPLETED",
+                        "model",
+                        "模型流式响应接收完成",
+                        Map.of(
+                                "chunkCount", responseChunkIndex.get(),
+                                "responseCharacters", responseCharacterCount.get(),
+                                "reasoningCharacters", reasoningCharacterCount.get()
+                        )
+                ))
                 .doOnNext(response -> captureUsage(response, tokenUsage))
                 .concatMap(response -> {
                     List<AssistantReplyEvent> events = new ArrayList<>();
@@ -378,7 +395,7 @@ public class QwenAssistantService implements AssistantService {
                 "priority", skill.priority()
         )).toList());
         payload.put("messages", messagePayloads);
-        payload.put("tools", localToolRegistry.definitions(agent.toolNames()));
+        payload.put("tools", agentToolRegistry.definitions(agent.toolNames(), agent.mcpServerKeys()));
         return payload;
     }
 

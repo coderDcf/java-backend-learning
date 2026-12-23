@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Button, Dropdown, Layout, Menu, Tooltip, Typography } from 'antd'
 import {
   BookOutlined,
+  ApiOutlined,
   DatabaseOutlined,
   ExperimentOutlined,
   LeftOutlined,
@@ -19,11 +20,12 @@ import { DatabaseSchemaBrowser } from './components/DatabaseSchemaBrowser'
 import { EvaluationWorkbench } from './components/EvaluationWorkbench'
 import { AgentManagement } from './components/AgentManagement'
 import { SkillManagement } from './components/SkillManagement'
+import { McpServerManagement } from './components/McpServerManagement'
 
 const { Sider } = Layout
 const { Text } = Typography
 
-type PageKey = 'assistant' | 'agents' | 'skills' | 'knowledge' | 'database' | 'evaluation' | 'tools'
+type PageKey = 'assistant' | 'agents' | 'skills' | 'mcp' | 'knowledge' | 'database' | 'evaluation' | 'tools'
 
 const PAGE_SUMMARIES: Record<PageKey, { title: string; description: string }> = {
   assistant: {
@@ -37,6 +39,10 @@ const PAGE_SUMMARIES: Record<PageKey, { title: string; description: string }> = 
   skills: {
     title: 'Skill 管理',
     description: '维护可复用的任务指令，并绑定到 Agent。',
+  },
+  mcp: {
+    title: 'MCP 管理',
+    description: '配置远程 MCP 服务、鉴权引用和连接状态。',
   },
   tools: {
     title: '工具管理',
@@ -113,6 +119,11 @@ export default function App() {
               label: 'Skill 管理',
             },
             {
+              key: 'mcp',
+              icon: <ApiOutlined />,
+              label: 'MCP 管理',
+            },
+            {
               key: 'knowledge',
               icon: <DatabaseOutlined />,
               label: '知识库',
@@ -168,6 +179,7 @@ export default function App() {
                 { key: 'assistant', icon: <MessageOutlined />, label: '对话' },
                 { key: 'agents', icon: <RobotOutlined />, label: 'Agent 管理' },
                 { key: 'skills', icon: <BookOutlined />, label: 'Skill 管理' },
+                { key: 'mcp', icon: <ApiOutlined />, label: 'MCP 管理' },
                 { key: 'knowledge', icon: <DatabaseOutlined />, label: '知识库' },
                 { key: 'tools', icon: <ToolOutlined />, label: '工具管理' },
                 { key: 'evaluation', icon: <ExperimentOutlined />, label: '对话评测' },
@@ -192,6 +204,11 @@ export default function App() {
         {visitedPages.has('skills') && (
           <div className={`page-view${activePage === 'skills' ? '' : ' page-view-hidden'}`}>
             <SkillManagement />
+          </div>
+        )}
+        {visitedPages.has('mcp') && (
+          <div className={`page-view${activePage === 'mcp' ? '' : ' page-view-hidden'}`}>
+            <McpServerManagement />
           </div>
         )}
         {visitedPages.has('tools') && (

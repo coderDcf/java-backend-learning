@@ -1,13 +1,17 @@
 package com.example.lesson01.agent.management;
 
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Repository;
 
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 @Repository
@@ -24,10 +28,39 @@ public class AgentRepository {
     }
 
     public List<AgentDetails> findAll() {
-        return jdbcTemplate.query(
+        List<AgentDetails> agents = jdbcTemplate.query(
                 "SELECT " + SELECT_COLUMNS + " FROM agent_config ORDER BY active DESC, updated_at DESC, id DESC",
                 this::mapAgent
-        ).stream().map(this::withBindings).toList();
+        );
+        if (agents.isEmpty()) {
+            return agents;
+        }
+
+        Map<Long, List<Long>> knowledgeBaseIds = queryLongBindings(
+                "SELECT agent_id, knowledge_base_id AS binding_value "
+                        + "FROM agent_knowledge_base ORDER BY agent_id, knowledge_base_id"
+        );
+        Map<Long, List<String>> toolNames = queryStringBindings(
+                "SELECT agent_id, tool_name AS binding_value FROM agent_tool ORDER BY agent_id, tool_name"
+        );
+        Map<Long, List<String>> mcpServerKeys = queryStringBindings(
+                "SELECT agent_id, server_key AS binding_value "
+                        + "FROM agent_mcp_server_binding ORDER BY agent_id, server_key"
+        );
+        Map<Long, List<Long>> skillIds = queryLongBindings(
+                "SELECT agent_id, skill_id AS binding_value "
+                        + "FROM agent_skill_binding ORDER BY agent_id, skill_id"
+        );
+
+        return agents.stream()
+                .map(agent -> withBindings(
+                        agent,
+                        knowledgeBaseIds.getOrDefault(agent.id(), List.of()),
+                        toolNames.getOrDefault(agent.id(), List.of()),
+                        mcpServerKeys.getOrDefault(agent.id(), List.of()),
+                        skillIds.getOrDefault(agent.id(), List.of())
+                ))
+                .toList();
     }
 
     public Optional<AgentDetails> findById(long id) {
@@ -125,6 +158,7 @@ public class AgentRepository {
             long agentId,
             List<Long> knowledgeBaseIds,
             List<String> toolNames,
+            List<String> mcpServerKeys,
             List<Long> skillIds
     ) {
         jdbcTemplate.update("DELETE FROM agent_knowledge_base WHERE agent_id = ?", agentId);
@@ -142,6 +176,15 @@ public class AgentRepository {
                     "INSERT INTO agent_tool (agent_id, tool_name) VALUES (?, ?)",
                     agentId,
                     toolName
+            );
+        }
+
+        jdbcTemplate.update("DELETE FROM agent_mcp_server_binding WHERE agent_id = ?", agentId);
+        for (String serverKey : mcpServerKeys) {
+            jdbcTemplate.update(
+                    "INSERT INTO agent_mcp_server_binding (agent_id, server_key) VALUES (?, ?)",
+                    agentId,
+                    serverKey
             );
         }
 
@@ -198,6 +241,7 @@ public class AgentRepository {
                 List.of(),
                 List.of(),
                 List.of(),
+                List.of(),
                 resultSet.getBoolean("active"),
                 toLocalDateTime(resultSet.getTimestamp("created_at")),
                 toLocalDateTime(resultSet.getTimestamp("updated_at"))
@@ -220,6 +264,21 @@ public class AgentRepository {
                 (resultSet, rowNumber) -> resultSet.getLong("skill_id"),
                 agent.id()
         );
+        List<String> mcpServerKeys = jdbcTemplate.query(
+                "SELECT server_key FROM agent_mcp_server_binding WHERE agent_id = ? ORDER BY server_key",
+                (resultSet, rowNumber) -> resultSet.getString("server_key"),
+                agent.id()
+        );
+        return withBindings(agent, knowledgeBaseIds, toolNames, mcpServerKeys, skillIds);
+    }
+
+    private AgentDetails withBindings(
+            AgentDetails agent,
+            List<Long> knowledgeBaseIds,
+            List<String> toolNames,
+            List<String> mcpServerKeys,
+            List<Long> skillIds
+    ) {
         return new AgentDetails(
                 agent.id(),
                 agent.slug(),
@@ -230,11 +289,28 @@ public class AgentRepository {
                 agent.ragContextTokenBudget(),
                 knowledgeBaseIds,
                 toolNames,
+                mcpServerKeys,
                 skillIds,
                 agent.active(),
                 agent.createdAt(),
                 agent.updatedAt()
         );
+    }
+
+    private Map<Long, List<Long>> queryLongBindings(String sql) {
+        Map<Long, List<Long>> bindings = new HashMap<>();
+        jdbcTemplate.query(sql, (RowCallbackHandler) resultSet -> bindings
+                .computeIfAbsent(resultSet.getLong("agent_id"), ignored -> new ArrayList<>())
+                .add(resultSet.getLong("binding_value")));
+        return bindings;
+    }
+
+    private Map<Long, List<String>> queryStringBindings(String sql) {
+        Map<Long, List<String>> bindings = new HashMap<>();
+        jdbcTemplate.query(sql, (RowCallbackHandler) resultSet -> bindings
+                .computeIfAbsent(resultSet.getLong("agent_id"), ignored -> new ArrayList<>())
+                .add(resultSet.getString("binding_value")));
+        return bindings;
     }
 
     private LocalDateTime toLocalDateTime(Timestamp timestamp) {

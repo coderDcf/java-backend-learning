@@ -7,10 +7,16 @@ import { apiUrl } from './url'
 export interface ConversationSummary {
   sessionId: string
   title: string
-  lastMessage: string
   messageCount: number
   createdAt: string
   updatedAt: string
+}
+
+export interface ConversationPage {
+  items: ConversationSummary[]
+  page: number
+  pageSize: number
+  hasMore: boolean
 }
 
 export interface StoredChatMessage {
@@ -48,8 +54,12 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return body.data
 }
 
-export function getConversations(agentId: number): Promise<ConversationSummary[]> {
-  return request<ConversationSummary[]>(apiUrl('/api/agents/sessions', { agentId }))
+export function getConversations(
+  agentId: number,
+  page = 1,
+  pageSize = 20,
+): Promise<ConversationPage> {
+  return request<ConversationPage>(apiUrl('/api/agents/sessions', { agentId, page, pageSize }))
 }
 
 export function getConversationMessages(agentId: number, sessionId: string): Promise<StoredChatMessage[]> {

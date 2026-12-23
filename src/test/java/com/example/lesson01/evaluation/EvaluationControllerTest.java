@@ -12,6 +12,7 @@ import org.springframework.test.web.servlet.MvcResult;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.greaterThan;
 import static org.hamcrest.Matchers.hasItems;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -31,6 +32,49 @@ class EvaluationControllerTest {
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
+
+    @Test
+    void shouldCompactLegacyChunkPayloadAndLimitRunList() throws Exception {
+        String taskId = "task-evaluation-legacy-chunk-0001";
+        EvaluationTraceContext trace = evaluationTraceService.start(
+                1L,
+                "session-evaluation-legacy-chunk-0001",
+                taskId,
+                "qwen",
+                "qwen3.7-plus",
+                "验证历史分块压缩"
+        );
+        evaluationTraceService.record(
+                trace,
+                "MODEL_RESPONSE_CHUNK",
+                "model",
+                "历史模型响应块",
+                java.util.Map.of("chatResponse", "raw-chunk-payload")
+        );
+        evaluationTraceService.complete(trace, "完成", null);
+
+        EvaluationModels.RunSummary run = evaluationTraceService
+                .listRuns(1L, taskId, null)
+                .getFirst();
+        String chunkPayload = evaluationTraceService
+                .getRun(1L, run.id())
+                .events()
+                .stream()
+                .filter(event -> "MODEL_RESPONSE_CHUNK".equals(event.eventType()))
+                .findFirst()
+                .orElseThrow()
+                .payloadJson();
+
+        assertThat(chunkPayload)
+                .contains("\"compacted\":true")
+                .doesNotContain("raw-chunk-payload");
+
+        mockMvc.perform(get("/api/evaluations/runs")
+                        .param("agentId", "1")
+                        .param("limit", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1));
+    }
 
     @Test
     void shouldPersistCancelledRunWithPartialResponse() throws Exception {
@@ -109,7 +153,8 @@ class EvaluationControllerTest {
                 .andExpect(jsonPath("$.data.events[*].eventType", hasItems(
                         "TURN_STARTED",
                         "MODEL_REQUEST",
-                        "MODEL_RESPONSE_CHUNK",
+                        "MODEL_RESPONSE_STARTED",
+                        "MODEL_RESPONSE_COMPLETED",
                         "TOOL_STARTED",
                         "TOOL_COMPLETED",
                         "TURN_COMPLETED"

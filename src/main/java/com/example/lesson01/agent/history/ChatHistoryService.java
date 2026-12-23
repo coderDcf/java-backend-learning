@@ -149,7 +149,14 @@ public class ChatHistoryService {
     }
 
     public List<ConversationSummary> listConversations(long agentId) {
-        return jdbcTemplate.query(
+        return listConversations(agentId, 1, 20).items();
+    }
+
+    public ConversationPage listConversations(long agentId, int page, int pageSize) {
+        int normalizedPage = Math.max(page, 1);
+        int normalizedPageSize = Math.min(Math.max(pageSize, 1), 100);
+        long offset = (long) (normalizedPage - 1) * normalizedPageSize;
+        List<ConversationSummary> conversations = jdbcTemplate.query(
                 """
                 SELECT c.id, c.session_id, c.title, c.created_at, c.updated_at,
                        COUNT(m.id) AS message_count
@@ -158,20 +165,24 @@ public class ChatHistoryService {
                 WHERE c.agent_id = ?
                 GROUP BY c.id, c.session_id, c.title, c.created_at, c.updated_at
                 ORDER BY c.updated_at DESC, c.id DESC
+                LIMIT ? OFFSET ?
                 """,
-                (resultSet, rowNumber) -> {
-                    long conversationId = resultSet.getLong("id");
-                    return new ConversationSummary(
-                            resultSet.getString("session_id"),
-                            resultSet.getString("title"),
-                            findLastMessage(conversationId),
-                            resultSet.getInt("message_count"),
-                            toLocalDateTime(resultSet.getTimestamp("created_at")),
-                            toLocalDateTime(resultSet.getTimestamp("updated_at"))
-                    );
-                },
-                agentId
+                (resultSet, rowNumber) -> new ConversationSummary(
+                        resultSet.getString("session_id"),
+                        resultSet.getString("title"),
+                        resultSet.getInt("message_count"),
+                        toLocalDateTime(resultSet.getTimestamp("created_at")),
+                        toLocalDateTime(resultSet.getTimestamp("updated_at"))
+                ),
+                agentId,
+                normalizedPageSize + 1,
+                offset
         );
+        boolean hasMore = conversations.size() > normalizedPageSize;
+        List<ConversationSummary> items = hasMore
+                ? conversations.subList(0, normalizedPageSize)
+                : conversations;
+        return new ConversationPage(List.copyOf(items), normalizedPage, normalizedPageSize, hasMore);
     }
 
     public List<StoredChatMessage> getMessages(long agentId, String sessionId) {
@@ -369,20 +380,6 @@ public class ChatHistoryService {
                 taskId
         );
         return count != null && count > 0;
-    }
-
-    private String findLastMessage(long conversationId) {
-        List<String> messages = jdbcTemplate.query(
-                """
-                SELECT content FROM chat_message
-                WHERE conversation_id = ?
-                ORDER BY created_at DESC, id DESC
-                LIMIT 1
-                """,
-                (resultSet, rowNumber) -> resultSet.getString("content"),
-                conversationId
-        );
-        return messages.isEmpty() ? "" : messages.getFirst();
     }
 
     private void touchConversation(long conversationId) {

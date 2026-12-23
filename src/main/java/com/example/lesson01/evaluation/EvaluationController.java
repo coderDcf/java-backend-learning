@@ -31,13 +31,14 @@ public class EvaluationController {
     public ApiResponse<List<RunSummary>> listRuns(
             @RequestParam long agentId,
             @RequestParam(required = false) String query,
-            @RequestParam(required = false) String status
+            @RequestParam(required = false) String status,
+            @RequestParam(defaultValue = "100") int limit
     ) {
         agentRuntimeService.get(agentId);
         return ApiResponse.success(
                 HttpStatus.OK,
                 "查询成功",
-                evaluationTraceService.listRuns(agentId, query, status)
+                evaluationTraceService.listRuns(agentId, query, status, limit)
         );
     }
 

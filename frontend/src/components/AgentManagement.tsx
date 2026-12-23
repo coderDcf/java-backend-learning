@@ -41,6 +41,7 @@ import { getAvailableModels, type ModelOption } from '../api/models'
 import { getKnowledgeBases, type KnowledgeBaseSummary } from '../api/knowledge'
 import { getAvailableTools, type ToolDefinitionDetails } from '../api/tools'
 import { getSkills, type SkillDetails } from '../api/skills'
+import { getMcpServers, type McpServerDetails } from '../api/mcpServers'
 import { useAgentWorkspace } from '../contexts/AgentWorkspaceContext'
 import { getToolDisplayName } from '../utils/toolLabels'
 
@@ -77,6 +78,9 @@ export function AgentManagement() {
   const [skills, setSkills] = useState<SkillDetails[]>([])
   const [skillsLoading, setSkillsLoading] = useState(false)
   const [skillError, setSkillError] = useState<string | null>(null)
+  const [mcpServers, setMcpServers] = useState<McpServerDetails[]>([])
+  const [mcpServersLoading, setMcpServersLoading] = useState(false)
+  const [mcpServerError, setMcpServerError] = useState<string | null>(null)
 
   const loadAgents = useCallback(async (refresh = false) => {
     refresh ? setRefreshing(true) : setLoading(true)
@@ -143,13 +147,26 @@ export function AgentManagement() {
     }
   }, [])
 
+  const loadMcpServers = useCallback(async () => {
+    setMcpServersLoading(true)
+    setMcpServerError(null)
+    try {
+      setMcpServers(await getMcpServers())
+    } catch (loadError) {
+      setMcpServerError(loadError instanceof Error ? loadError.message : 'MCP 服务列表加载失败')
+    } finally {
+      setMcpServersLoading(false)
+    }
+  }, [])
+
   useEffect(() => {
     if (!editorOpen) return
     void loadModels()
     void loadKnowledgeBases()
     void loadAvailableTools()
     void loadSkills()
-  }, [editorOpen, loadAvailableTools, loadKnowledgeBases, loadModels, loadSkills])
+    void loadMcpServers()
+  }, [editorOpen, loadAvailableTools, loadKnowledgeBases, loadMcpServers, loadModels, loadSkills])
 
   useEffect(() => {
     if (!editorOpen) return
@@ -163,6 +180,7 @@ export function AgentManagement() {
         ragContextTokenBudget: editingAgent.ragContextTokenBudget,
         knowledgeBaseIds: editingAgent.knowledgeBaseIds,
         toolNames: editingAgent.toolNames,
+        mcpServerKeys: editingAgent.mcpServerKeys ?? [],
         skillIds: editingAgent.skillIds ?? [],
         active: editingAgent.active,
       })
@@ -178,6 +196,7 @@ export function AgentManagement() {
       ragContextTokenBudget: 1200,
       knowledgeBaseIds: [],
       toolNames: [],
+      mcpServerKeys: [],
       skillIds: [],
       active: true,
     })
@@ -221,6 +240,12 @@ export function AgentManagement() {
     value: skill.id,
     label: `${skill.name}  ${skill.key}${skill.active ? '' : '  已停用'}`,
   })), [skills])
+
+  const mcpServerOptions = useMemo(() => mcpServers.map((server) => ({
+    value: server.key,
+    label: `${server.name}  ${server.configured ? '已配置' : '缺少密钥'}${server.enabled ? '' : '  已停用'}`,
+    disabled: !server.enabled || !server.configured,
+  })), [mcpServers])
 
   const openCreate = () => {
     setEditingAgent(null)
@@ -585,6 +610,24 @@ export function AgentManagement() {
               options={toolOptions}
               maxTagCount="responsive"
               notFoundContent={toolsLoading ? <Spin size="small" /> : '没有可用工具'}
+            />
+          </Form.Item>
+
+          <Form.Item
+            label="MCP 服务"
+            name="mcpServerKeys"
+            validateStatus={mcpServerError ? 'error' : undefined}
+            help={mcpServerError}
+          >
+            <Select
+              mode="multiple"
+              allowClear
+              loading={mcpServersLoading}
+              optionFilterProp="label"
+              placeholder="选择 MCP 服务"
+              options={mcpServerOptions}
+              maxTagCount="responsive"
+              notFoundContent={mcpServersLoading ? <Spin size="small" /> : '没有可用 MCP 服务'}
             />
           </Form.Item>
 

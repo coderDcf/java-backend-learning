@@ -13,6 +13,7 @@ public record AgentDetails(
         int ragContextTokenBudget,
         List<Long> knowledgeBaseIds,
         List<String> toolNames,
+        List<String> mcpServerKeys,
         List<Long> skillIds,
         boolean active,
         LocalDateTime createdAt,

@@ -24,6 +24,9 @@ class LocalToolRegistryTest {
     private ChatHistoryService chatHistoryService;
 
     @Autowired
+    private ToolExecutionService toolExecutionService;
+
+    @Autowired
     private JdbcTemplate jdbcTemplate;
 
     @Test
@@ -119,5 +122,30 @@ class LocalToolRegistryTest {
                 Integer.class,
                 events.getFirst().execution().id()
         )).isZero();
+    }
+
+    @Test
+    void shouldPersistMcpSourceType() {
+        String uniqueId = UUID.randomUUID().toString();
+        String sessionId = "session-" + uniqueId;
+        String taskId = "task-" + uniqueId;
+        chatHistoryService.startTurn(1L, sessionId, taskId, "搜索 Spring AI MCP");
+
+        ToolExecutionDetails execution = toolExecutionService.start(
+                1L,
+                sessionId,
+                taskId,
+                "bailian_web_search",
+                "{\"query\":\"Spring AI MCP\"}",
+                "MCP"
+        );
+        toolExecutionService.complete(execution, "{\"results\":[]}", 12L);
+
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT source_type FROM tool_execution WHERE id = ?",
+                String.class,
+                execution.id()
+        )).isEqualTo("MCP");
+        assertThat(chatHistoryService.deleteConversation(1L, sessionId)).isTrue();
     }
 }

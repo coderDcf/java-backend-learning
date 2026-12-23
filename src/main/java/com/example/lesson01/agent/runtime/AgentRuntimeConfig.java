@@ -12,6 +12,7 @@ public record AgentRuntimeConfig(
         int ragContextTokenBudget,
         List<Long> knowledgeBaseIds,
         List<String> toolNames,
+        List<String> mcpServerKeys,
         List<SkillRuntimeConfig> skills
 ) {
 }

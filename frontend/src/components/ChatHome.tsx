@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type UIEvent } from 'react'
 import { Alert, Button, Empty, Flex, Input, Popconfirm, Select, Spin, Tooltip, Typography } from 'antd'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -486,6 +486,9 @@ export function ChatHome() {
   const [conversationTitle, setConversationTitle] = useState('')
   const [history, setHistory] = useState<ConversationSummary[]>([])
   const [historyLoading, setHistoryLoading] = useState(false)
+  const [historyLoadingMore, setHistoryLoadingMore] = useState(false)
+  const [historyPage, setHistoryPage] = useState(0)
+  const [historyHasMore, setHistoryHasMore] = useState(true)
   const [openingSessionId, setOpeningSessionId] = useState<string | null>(null)
   const [deletingSessionId, setDeletingSessionId] = useState<string | null>(null)
   const [historyQuery, setHistoryQuery] = useState('')
@@ -499,26 +502,45 @@ export function ChatHome() {
   const chatCanvasRef = useRef<HTMLDivElement | null>(null)
   const keepChatPinnedToBottom = useRef(true)
 
-  const loadHistory = useCallback(async () => {
+  const loadHistory = useCallback(async (page = 1, append = false) => {
     if (selectedAgentId === null) {
       setHistory([])
       setHistoryLoading(false)
+      setHistoryLoadingMore(false)
+      setHistoryPage(0)
+      setHistoryHasMore(false)
       return
     }
     const version = ++historyLoadVersion.current
-    setHistoryLoading(true)
+    append ? setHistoryLoadingMore(true) : setHistoryLoading(true)
     setHistoryError(null)
     try {
-      const nextHistory = await getConversations(selectedAgentId)
-      if (version === historyLoadVersion.current) setHistory(nextHistory)
+      const result = await getConversations(selectedAgentId, page, 20)
+      if (version === historyLoadVersion.current) {
+        setHistory((current) => {
+          if (!append) return result.items
+          const existingIds = new Set(current.map((session) => session.sessionId))
+          return [...current, ...result.items.filter((session) => !existingIds.has(session.sessionId))]
+        })
+        setHistoryPage(result.page)
+        setHistoryHasMore(result.hasMore)
+      }
     } catch (loadError) {
       if (version === historyLoadVersion.current) {
         setHistoryError(loadError instanceof Error ? loadError.message : '历史对话加载失败')
       }
     } finally {
-      if (version === historyLoadVersion.current) setHistoryLoading(false)
+      if (version === historyLoadVersion.current) {
+        setHistoryLoading(false)
+        setHistoryLoadingMore(false)
+      }
     }
   }, [selectedAgentId])
+
+  const loadMoreHistory = useCallback(() => {
+    if (historyLoading || historyLoadingMore || !historyHasMore) return
+    void loadHistory(historyPage + 1, true)
+  }, [historyHasMore, historyLoading, historyLoadingMore, historyPage, loadHistory])
 
   useEffect(() => {
     historyLoadVersion.current += 1
@@ -530,6 +552,9 @@ export function ChatHome() {
     setDraft('')
     setError(null)
     setHistory([])
+    setHistoryPage(0)
+    setHistoryHasMore(true)
+    setHistoryLoadingMore(false)
     setHistoryError(null)
     setHistoryOpen(false)
     setResponding(false)
@@ -852,16 +877,22 @@ export function ChatHome() {
     ? [{
         sessionId,
         title: conversationTitle || '新对话',
-        lastMessage: generationStatus ?? '正在生成回答',
         messageCount: messages.length,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       }, ...history]
     : history
   const filteredHistory = historyWithActiveSession.filter((session) => (
-    `${session.title} ${session.lastMessage}`.toLocaleLowerCase()
+    session.title.toLocaleLowerCase()
       .includes(historyQuery.trim().toLocaleLowerCase())
   ))
+
+  const handleHistoryScroll = useCallback((event: UIEvent<HTMLDivElement>) => {
+    const element = event.currentTarget
+    if (element.scrollHeight - element.scrollTop - element.clientHeight <= 80) {
+      loadMoreHistory()
+    }
+  }, [loadMoreHistory])
 
   const copyQuestion = async (message: ChatMessage) => {
     try {
@@ -890,7 +921,7 @@ export function ChatHome() {
               <span className="history-panel-mark"><HistoryOutlined /></span>
               <div>
                 <Text strong>历史对话</Text>
-                <Text>{historyLoading ? '正在同步' : `${historyWithActiveSession.length} 个会话`}</Text>
+                <Text>{historyLoading ? '正在同步' : `已加载 ${historyWithActiveSession.length} 个会话`}</Text>
               </div>
             </div>
             <Tooltip title="关闭历史">
@@ -953,7 +984,7 @@ export function ChatHome() {
               description={historyQuery ? '没有匹配的对话' : '开始第一次对话吧'}
             />
           ) : (
-            <div className="history-panel-list">
+            <div className="history-panel-list" onScroll={handleHistoryScroll}>
               {filteredHistory.map((session) => {
                 const generating = responding && session.sessionId === sessionId
                 return (
@@ -972,9 +1003,11 @@ export function ChatHome() {
                         {(generating || openingSessionId === session.sessionId) && <LoadingOutlined spin />}
                         {session.title}
                       </span>
-                      <span className="history-panel-row-preview">
-                        {generating ? generationStatus ?? '正在生成回答' : session.lastMessage}
-                      </span>
+                      {generating && (
+                        <span className="history-panel-row-preview">
+                          {generationStatus ?? '正在生成回答'}
+                        </span>
+                      )}
                     </span>
                     <span className="history-panel-row-time">
                       {generating ? '生成中' : formatTime(session.updatedAt)}
@@ -1004,6 +1037,12 @@ export function ChatHome() {
                 </div>
                 )
               })}
+              {historyLoadingMore && (
+                <div className="history-load-more" role="status">
+                  <LoadingOutlined spin />
+                  <Text>正在加载更多</Text>
+                </div>
+              )}
             </div>
           )}
         </aside>

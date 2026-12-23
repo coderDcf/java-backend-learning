@@ -1,8 +1,9 @@
 package com.example.lesson01.evaluation;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -17,7 +18,7 @@ public final class EvaluationTraceContext {
     private final long startedAtNanos;
     private final AtomicInteger sequence = new AtomicInteger();
     private final AtomicBoolean finished = new AtomicBoolean();
-    private final List<EventDraft> events = new CopyOnWriteArrayList<>();
+    private final List<EventDraft> events = Collections.synchronizedList(new ArrayList<>());
 
     EvaluationTraceContext(
             long agentId,
@@ -96,7 +97,9 @@ public final class EvaluationTraceContext {
     }
 
     List<EventDraft> events() {
-        return List.copyOf(events);
+        synchronized (events) {
+            return List.copyOf(events);
+        }
     }
 
     record EventDraft(

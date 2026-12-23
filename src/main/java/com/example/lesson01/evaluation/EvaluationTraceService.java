@@ -123,8 +123,13 @@ public class EvaluationTraceService {
     }
 
     public List<RunSummary> listRuns(long agentId, String query, String status) {
+        return listRuns(agentId, query, status, 100);
+    }
+
+    public List<RunSummary> listRuns(long agentId, String query, String status, int limit) {
         String normalizedQuery = query == null ? "" : query.strip().toLowerCase();
         String normalizedStatus = status == null ? "" : status.strip().toUpperCase();
+        int normalizedLimit = Math.min(Math.max(limit, 1), 200);
         return jdbcTemplate.query(
                 """
                 SELECT id, agent_id, session_id, task_id, status, provider, model_name,
@@ -136,6 +141,7 @@ public class EvaluationTraceService {
                        OR LOWER(user_message) LIKE ? OR LOWER(model_name) LIKE ?)
                   AND (? = '' OR status = ?)
                 ORDER BY started_at DESC, id DESC
+                LIMIT ?
                 """,
                 (resultSet, rowNumber) -> new RunSummary(
                         resultSet.getLong("id"),
@@ -162,7 +168,8 @@ public class EvaluationTraceService {
                 like(normalizedQuery),
                 like(normalizedQuery),
                 normalizedStatus,
-                normalizedStatus
+                normalizedStatus,
+                normalizedLimit
         );
     }
 
@@ -291,7 +298,12 @@ public class EvaluationTraceService {
         return jdbcTemplate.query(
                 """
                 SELECT id, sequence_no, event_type, stage, title,
-                       payload_json, duration_ms, offset_ms, created_at
+                       CASE
+                           WHEN event_type = 'MODEL_RESPONSE_CHUNK'
+                               THEN '{"compacted":true,"message":"历史流式分块已压缩"}'
+                           ELSE payload_json
+                       END AS payload_json,
+                       duration_ms, offset_ms, created_at
                 FROM evaluation_event
                 WHERE run_id = ?
                 ORDER BY sequence_no

@@ -37,6 +37,7 @@ class AgentControllerTest {
                                   "ragContextTokenBudget": 900,
                                   "knowledgeBaseIds": [1],
                                   "toolNames": ["explain_lol_term"],
+                                  "mcpServerKeys": [],
                                   "active": true
                                 }
                                 """))
@@ -47,6 +48,7 @@ class AgentControllerTest {
                 .andExpect(jsonPath("$.data.ragContextTokenBudget").value(900))
                 .andExpect(jsonPath("$.data.knowledgeBaseIds[0]").value(1))
                 .andExpect(jsonPath("$.data.toolNames[0]").value("explain_lol_term"))
+                .andExpect(jsonPath("$.data.mcpServerKeys.length()").value(0))
                 .andExpect(jsonPath("$.data.active").value(true));
 
         long agentId = findAgentId("spring-reviewer");
@@ -67,6 +69,7 @@ class AgentControllerTest {
                                   "ragContextTokenBudget": 1500,
                                   "knowledgeBaseIds": [],
                                   "toolNames": ["get_league_of_legends_overview"],
+                                  "mcpServerKeys": [],
                                   "active": true
                                 }
                                 """))
@@ -172,6 +175,9 @@ class AgentControllerTest {
                 .andExpect(jsonPath("$.data.ragContextTokenBudget").value(1200))
                 .andExpect(jsonPath("$.data.knowledgeBaseIds[0]").value(1))
                 .andExpect(jsonPath("$.data.toolNames.length()").value(4));
+        mockMvc.perform(get("/api/agents").param("agentId", String.valueOf(agentId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.mcpServerKeys[0]").value("web-search"));
 
         mockMvc.perform(delete("/api/agents").param("agentId", String.valueOf(agentId)))
                 .andExpect(status().isConflict())

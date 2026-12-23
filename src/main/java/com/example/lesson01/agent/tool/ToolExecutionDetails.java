@@ -18,10 +18,20 @@ public record ToolExecutionDetails(
             String request,
             LocalDateTime startedAt
     ) {
+        return started(id, name, "LOCAL", request, startedAt);
+    }
+
+    public static ToolExecutionDetails started(
+            long id,
+            String name,
+            String sourceType,
+            String request,
+            LocalDateTime startedAt
+    ) {
         return new ToolExecutionDetails(
                 Long.toString(id),
                 name,
-                "LOCAL",
+                sourceType,
                 "RUNNING",
                 request,
                 null,

@@ -23,7 +23,8 @@ public class ToolExecutionService {
             String sessionId,
             String taskId,
             String toolName,
-            String requestJson
+            String requestJson,
+            String sourceType
     ) {
         ExecutionTarget target = findExecutionTarget(agentId, sessionId, taskId);
         LocalDateTime startedAt = LocalDateTime.now();
@@ -41,7 +42,7 @@ public class ToolExecutionService {
             statement.setLong(1, target.conversationId());
             statement.setLong(2, target.messageId());
             statement.setString(3, toolName);
-            statement.setString(4, "LOCAL");
+            statement.setString(4, sourceType);
             statement.setString(5, requestJson);
             statement.setString(6, "RUNNING");
             statement.setTimestamp(7, Timestamp.valueOf(startedAt));
@@ -52,7 +53,7 @@ public class ToolExecutionService {
         if (key == null) {
             throw new IllegalStateException("工具执行记录创建后缺少 ID");
         }
-        return ToolExecutionDetails.started(key.longValue(), toolName, requestJson, startedAt);
+        return ToolExecutionDetails.started(key.longValue(), toolName, sourceType, requestJson, startedAt);
     }
 
     public ToolExecutionDetails complete(

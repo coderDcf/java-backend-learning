@@ -3,6 +3,7 @@ package com.example.lesson01.agent.management;
 import com.example.lesson01.web.ApiNotFoundException;
 import com.example.lesson01.agent.tool.LocalToolRegistry;
 import com.example.lesson01.agent.skill.SkillService;
+import com.example.lesson01.agent.mcp.McpServerRegistry;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -17,15 +18,18 @@ public class AgentManagementService {
     private final AgentRepository repository;
     private final LocalToolRegistry localToolRegistry;
     private final SkillService skillService;
+    private final McpServerRegistry mcpServerRegistry;
 
     public AgentManagementService(
             AgentRepository repository,
             LocalToolRegistry localToolRegistry,
-            SkillService skillService
+            SkillService skillService,
+            McpServerRegistry mcpServerRegistry
     ) {
         this.repository = repository;
         this.localToolRegistry = localToolRegistry;
         this.skillService = skillService;
+        this.mcpServerRegistry = mcpServerRegistry;
     }
 
     public List<AgentDetails> list() {
@@ -42,8 +46,9 @@ public class AgentManagementService {
         String slug = request.slug().strip();
         List<Long> knowledgeBaseIds = normalizeKnowledgeBaseIds(request.knowledgeBaseIds());
         List<String> toolNames = normalizeToolNames(request.toolNames());
+        List<String> mcpServerKeys = normalizeStrings(request.mcpServerKeys());
         List<Long> skillIds = normalizeIds(request.skillIds());
-        validateBindings(knowledgeBaseIds, toolNames, skillIds);
+        validateBindings(knowledgeBaseIds, toolNames, mcpServerKeys, skillIds);
         requireUniqueSlug(slug, null);
         try {
             long id = repository.insert(
@@ -57,7 +62,7 @@ public class AgentManagementService {
                             : request.ragContextTokenBudget(),
                     request.active()
             );
-            repository.replaceBindings(id, knowledgeBaseIds, toolNames, skillIds);
+            repository.replaceBindings(id, knowledgeBaseIds, toolNames, mcpServerKeys, skillIds);
             return get(id);
         }
         catch (DuplicateKeyException exception) {
@@ -71,8 +76,9 @@ public class AgentManagementService {
         String slug = request.slug().strip();
         List<Long> knowledgeBaseIds = normalizeKnowledgeBaseIds(request.knowledgeBaseIds());
         List<String> toolNames = normalizeToolNames(request.toolNames());
+        List<String> mcpServerKeys = normalizeStrings(request.mcpServerKeys());
         List<Long> skillIds = normalizeIds(request.skillIds());
-        validateBindings(knowledgeBaseIds, toolNames, skillIds);
+        validateBindings(knowledgeBaseIds, toolNames, mcpServerKeys, skillIds);
         requireUniqueSlug(slug, id);
         try {
             repository.update(
@@ -87,7 +93,7 @@ public class AgentManagementService {
                             : request.ragContextTokenBudget(),
                     request.active()
             );
-            repository.replaceBindings(id, knowledgeBaseIds, toolNames, skillIds);
+            repository.replaceBindings(id, knowledgeBaseIds, toolNames, mcpServerKeys, skillIds);
             return get(id);
         }
         catch (DuplicateKeyException exception) {
@@ -139,6 +145,10 @@ public class AgentManagementService {
     }
 
     private List<String> normalizeToolNames(List<String> values) {
+        return normalizeStrings(values);
+    }
+
+    private List<String> normalizeStrings(List<String> values) {
         if (values == null) {
             return List.of();
         }
@@ -152,6 +162,7 @@ public class AgentManagementService {
     private void validateBindings(
             List<Long> knowledgeBaseIds,
             List<String> toolNames,
+            List<String> mcpServerKeys,
             List<Long> skillIds
     ) {
         Set<Long> availableKnowledgeBaseIds = Set.copyOf(repository.activeKnowledgeBaseIds());
@@ -171,6 +182,7 @@ public class AgentManagementService {
         if (!unknownTools.isEmpty()) {
             throw new IllegalArgumentException("工具不存在: " + unknownTools);
         }
+        mcpServerRegistry.validateServerKeys(mcpServerKeys);
         skillService.validateBindingIds(skillIds);
     }
 }

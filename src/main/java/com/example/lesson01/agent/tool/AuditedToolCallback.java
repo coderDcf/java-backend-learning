@@ -10,10 +10,20 @@ import java.util.concurrent.TimeUnit;
 public class AuditedToolCallback implements ToolCallback {
     private final ToolCallback delegate;
     private final ToolExecutionService toolExecutionService;
+    private final String sourceType;
 
     public AuditedToolCallback(ToolCallback delegate, ToolExecutionService toolExecutionService) {
+        this(delegate, toolExecutionService, "LOCAL");
+    }
+
+    public AuditedToolCallback(
+            ToolCallback delegate,
+            ToolExecutionService toolExecutionService,
+            String sourceType
+    ) {
         this.delegate = delegate;
         this.toolExecutionService = toolExecutionService;
+        this.sourceType = sourceType;
     }
 
     @Override
@@ -41,7 +51,8 @@ public class AuditedToolCallback implements ToolCallback {
                 runContext.sessionId(),
                 runContext.taskId(),
                 toolName,
-                toolInput
+                toolInput,
+                sourceType
         );
         runContext.publish(new ToolCallEvent(ToolCallEvent.Type.STARTED, execution));
 

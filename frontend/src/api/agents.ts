@@ -10,6 +10,7 @@ export interface AgentDetails {
   ragContextTokenBudget: number
   knowledgeBaseIds: number[]
   toolNames: string[]
+  mcpServerKeys: string[]
   skillIds: number[]
   active: boolean
   createdAt: string
@@ -25,6 +26,7 @@ export interface AgentInput {
   ragContextTokenBudget: number
   knowledgeBaseIds: number[]
   toolNames: string[]
+  mcpServerKeys: string[]
   skillIds: number[]
   active: boolean
 }

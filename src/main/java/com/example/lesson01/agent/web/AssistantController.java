@@ -8,14 +8,14 @@ import com.example.lesson01.agent.TokenUsageDetails;
 import com.example.lesson01.agent.ThinkingStepCollector;
 import com.example.lesson01.agent.history.ChatHistoryService;
 import com.example.lesson01.agent.history.ChatPromptMessage;
-import com.example.lesson01.agent.history.ConversationSummary;
+import com.example.lesson01.agent.history.ConversationPage;
 import com.example.lesson01.agent.history.StoredChatMessage;
 import com.example.lesson01.agent.runtime.ActiveGenerationRegistry;
 import com.example.lesson01.agent.runtime.AgentRuntimeConfig;
 import com.example.lesson01.agent.runtime.AgentRuntimeService;
 import com.example.lesson01.agent.skill.SkillInvocationBatch;
 import com.example.lesson01.agent.skill.SkillInvocationService;
-import com.example.lesson01.agent.tool.LocalToolRegistry;
+import com.example.lesson01.agent.tool.AgentToolRegistry;
 import com.example.lesson01.agent.tool.ToolDefinitionDetails;
 import com.example.lesson01.agent.tool.ToolExecutionDetails;
 import com.example.lesson01.knowledge.KnowledgeSearchResult;
@@ -58,7 +58,7 @@ public class AssistantController {
     private final AgentProperties properties;
     private final AgentRuntimeService agentRuntimeService;
     private final ChatHistoryService chatHistoryService;
-    private final LocalToolRegistry localToolRegistry;
+    private final AgentToolRegistry agentToolRegistry;
     private final KnowledgeService knowledgeService;
     private final EvaluationTraceService evaluationTraceService;
     private final ActiveGenerationRegistry activeGenerationRegistry;
@@ -69,7 +69,7 @@ public class AssistantController {
             AgentProperties properties,
             AgentRuntimeService agentRuntimeService,
             ChatHistoryService chatHistoryService,
-            LocalToolRegistry localToolRegistry,
+            AgentToolRegistry agentToolRegistry,
             KnowledgeService knowledgeService,
             EvaluationTraceService evaluationTraceService,
             ActiveGenerationRegistry activeGenerationRegistry,
@@ -79,7 +79,7 @@ public class AssistantController {
         this.properties = properties;
         this.agentRuntimeService = agentRuntimeService;
         this.chatHistoryService = chatHistoryService;
-        this.localToolRegistry = localToolRegistry;
+        this.agentToolRegistry = agentToolRegistry;
         this.knowledgeService = knowledgeService;
         this.evaluationTraceService = evaluationTraceService;
         this.activeGenerationRegistry = activeGenerationRegistry;
@@ -99,9 +99,17 @@ public class AssistantController {
     }
 
     @GetMapping("/sessions")
-    public ApiResponse<List<ConversationSummary>> sessions(@RequestParam long agentId) {
+    public ApiResponse<ConversationPage> sessions(
+            @RequestParam long agentId,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "20") int pageSize
+    ) {
         agentRuntimeService.get(agentId);
-        return ApiResponse.success(HttpStatus.OK, "查询成功", chatHistoryService.listConversations(agentId));
+        return ApiResponse.success(
+                HttpStatus.OK,
+                "查询成功",
+                chatHistoryService.listConversations(agentId, page, pageSize)
+        );
     }
 
     @GetMapping("/tools")
@@ -110,7 +118,7 @@ public class AssistantController {
         return ApiResponse.success(
                 HttpStatus.OK,
                 "查询成功",
-                localToolRegistry.definitions(agent.toolNames())
+                agentToolRegistry.definitions(agent.toolNames(), agent.mcpServerKeys())
         );
     }
 
