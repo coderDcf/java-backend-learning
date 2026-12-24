@@ -16,6 +16,16 @@ spring:
           model: qwen3.7-plus
 
 app:
+  auth:
+    enabled: false
+    bootstrap-admin:
+      username: admin
+      password: test-admin-password
+      display-name: 测试管理员
+    bootstrap-user:
+      username: user
+      password: test-user-password
+      display-name: 测试用户
   ai:
     provider: stub
     api-key:

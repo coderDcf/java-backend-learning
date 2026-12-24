@@ -48,7 +48,7 @@ const { Text, Title } = Typography
 const { TextArea } = Input
 type StatusFilter = 'ALL' | 'ACTIVE' | 'INACTIVE'
 
-export function SkillManagement() {
+export function SkillManagement({ readOnly = false }: { readOnly?: boolean }) {
   const { message } = AntdApp.useApp()
   const [form] = Form.useForm<SkillInput>()
   const [skills, setSkills] = useState<SkillDetails[]>([])
@@ -272,6 +272,7 @@ export function SkillManagement() {
           <Switch
             size="small"
             checked={skill.active}
+            disabled={readOnly}
             loading={statusSkillId === skill.id}
             aria-label={`${skill.active ? '停用' : '启用'} ${skill.name}`}
             onChange={(checked) => void changeStatus(skill, checked)}
@@ -295,15 +296,15 @@ export function SkillManagement() {
               onClick={() => void openInvocations(skill)}
             />
           </Tooltip>
-          <Tooltip title="编辑 Skill">
+          {!readOnly && <Tooltip title="编辑 Skill">
             <Button
               type="text"
               icon={<EditOutlined />}
               aria-label={`编辑 ${skill.name}`}
               onClick={() => openEdit(skill)}
             />
-          </Tooltip>
-          <Popconfirm
+          </Tooltip>}
+          {!readOnly && <Popconfirm
             title={`删除 ${skill.name}？`}
             description={skill.agentCount > 0
               ? '请先从所有 Agent 中解除绑定。'
@@ -326,7 +327,7 @@ export function SkillManagement() {
                 />
               </span>
             </Tooltip>
-          </Popconfirm>
+          </Popconfirm>}
         </Space>
       ),
     },
@@ -348,7 +349,7 @@ export function SkillManagement() {
               onClick={() => void loadSkills(true)}
             />
           </Tooltip>
-          <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>创建 Skill</Button>
+          {!readOnly && <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>创建 Skill</Button>}
         </Space>
       </header>
 
@@ -395,7 +396,7 @@ export function SkillManagement() {
               locale={{
                 emptyText: (
                   <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有符合条件的 Skill">
-                    {!query && statusFilter === 'ALL' && (
+                    {!readOnly && !query && statusFilter === 'ALL' && (
                       <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>创建 Skill</Button>
                     )}
                   </Empty>

@@ -22,6 +22,7 @@ import com.example.lesson01.knowledge.KnowledgeService;
 import com.example.lesson01.evaluation.EvaluationTraceContext;
 import com.example.lesson01.evaluation.EvaluationTraceService;
 import com.example.lesson01.web.ApiResponse;
+import com.example.lesson01.auth.CurrentUserService;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import org.slf4j.Logger;
@@ -62,6 +63,7 @@ public class AssistantController {
     private final EvaluationTraceService evaluationTraceService;
     private final ActiveGenerationRegistry activeGenerationRegistry;
     private final SkillInvocationService skillInvocationService;
+    private final CurrentUserService currentUserService;
 
     public AssistantController(
             AssistantService assistantService,
@@ -72,7 +74,8 @@ public class AssistantController {
             KnowledgeService knowledgeService,
             EvaluationTraceService evaluationTraceService,
             ActiveGenerationRegistry activeGenerationRegistry,
-            SkillInvocationService skillInvocationService
+            SkillInvocationService skillInvocationService,
+            CurrentUserService currentUserService
     ) {
         this.assistantService = assistantService;
         this.properties = properties;
@@ -83,6 +86,7 @@ public class AssistantController {
         this.evaluationTraceService = evaluationTraceService;
         this.activeGenerationRegistry = activeGenerationRegistry;
         this.skillInvocationService = skillInvocationService;
+        this.currentUserService = currentUserService;
     }
 
     @GetMapping("/status")
@@ -107,7 +111,7 @@ public class AssistantController {
         return ApiResponse.success(
                 HttpStatus.OK,
                 "查询成功",
-                chatHistoryService.listConversations(agentId, page, pageSize)
+                chatHistoryService.listConversations(currentUserService.requireUserId(), agentId, page, pageSize)
         );
     }
 
@@ -127,7 +131,11 @@ public class AssistantController {
             @RequestParam String sessionId
     ) {
         agentRuntimeService.get(agentId);
-        return ApiResponse.success(HttpStatus.OK, "查询成功", chatHistoryService.getMessages(agentId, sessionId));
+        return ApiResponse.success(
+                HttpStatus.OK,
+                "查询成功",
+                chatHistoryService.getMessages(currentUserService.requireUserId(), agentId, sessionId)
+        );
     }
 
     @DeleteMapping("/sessions")
@@ -136,7 +144,11 @@ public class AssistantController {
             @RequestParam String sessionId
     ) {
         agentRuntimeService.get(agentId);
-        boolean deleted = chatHistoryService.deleteConversation(agentId, sessionId);
+        boolean deleted = chatHistoryService.deleteConversation(
+                currentUserService.requireUserId(),
+                agentId,
+                sessionId
+        );
         return ApiResponse.success(
                 HttpStatus.OK,
                 deleted ? "会话已删除" : "会话不存在或已删除"
@@ -150,7 +162,9 @@ public class AssistantController {
             @RequestParam String taskId
     ) {
         agentRuntimeService.get(agentId);
-        boolean cancelled = activeGenerationRegistry.cancel(agentId, sessionId, taskId);
+        long userId = currentUserService.requireUserId();
+        boolean cancelled = chatHistoryService.ownsConversation(userId, agentId, sessionId)
+                && activeGenerationRegistry.cancel(agentId, sessionId, taskId);
         return ApiResponse.success(
                 HttpStatus.OK,
                 cancelled ? "已终止回答生成" : "当前任务已结束或不存在",
@@ -169,11 +183,13 @@ public class AssistantController {
             HttpServletResponse response
     ) {
         long startedAtNanos = System.nanoTime();
+        long userId = currentUserService.requireUserId();
         AgentRuntimeConfig agent = agentRuntimeService.requireActive(agentId);
         String modelName = agent.modelName();
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-        chatHistoryService.startTurn(agentId, request.sessionId(), request.taskId(), request.message());
+        chatHistoryService.startTurn(userId, agentId, request.sessionId(), request.taskId(), request.message());
         List<ChatPromptMessage> promptMessages = chatHistoryService.getPromptMessages(
+                userId,
                 agentId,
                 request.sessionId()
         );
@@ -239,6 +255,7 @@ public class AssistantController {
                             thinkingSteps.steps()
                     );
                     long messageId = chatHistoryService.saveAssistantMessage(
+                            userId,
                             agentId,
                             request.sessionId(),
                             request.taskId(),
@@ -294,6 +311,7 @@ public class AssistantController {
                                 || signalType == SignalType.CANCEL;
                         if (cancelled && terminalPersisted.compareAndSet(false, true)) {
                             persistCancelledAssistantMessage(
+                                    userId,
                                     agentId,
                                     request.sessionId(),
                                     request.taskId(),
@@ -460,6 +478,7 @@ public class AssistantController {
     }
 
     private void persistCancelledAssistantMessage(
+            long userId,
             long agentId,
             String sessionId,
             String taskId,
@@ -494,6 +513,7 @@ public class AssistantController {
                     ? "回答在生成内容前已终止。"
                     : partialResponse.stripTrailing() + "\n\n> 回答已终止。";
             long messageId = chatHistoryService.saveAssistantMessage(
+                    userId,
                     agentId,
                     sessionId,
                     taskId,

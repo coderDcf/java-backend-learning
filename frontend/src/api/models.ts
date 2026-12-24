@@ -1,4 +1,5 @@
 import { apiUrl } from './url'
+import { apiFetch } from './request'
 
 export interface ModelOption {
   id: string
@@ -15,7 +16,7 @@ interface ApiResponse<T> {
 export async function getAvailableModels(refresh = false): Promise<ModelOption[]> {
   let response: Response
   try {
-    response = await fetch(apiUrl('/api/assistant/models', { refresh }))
+    response = await apiFetch(apiUrl('/api/assistant/models', { refresh }))
   } catch {
     throw new Error('无法连接后端服务，请确认 Spring Boot 已启动')
   }

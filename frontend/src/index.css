@@ -125,7 +125,7 @@ body {
 .sidebar-summary {
     position: absolute;
     right: 20px;
-    bottom: 76px;
+    bottom: 132px;
     left: 20px;
     padding-top: 18px;
     border-top: 1px solid rgba(255, 255, 255, .14);
@@ -133,6 +133,67 @@ body {
     flex-direction: column;
     gap: 7px;
     line-height: 1.6;
+}
+
+.sidebar-session {
+    position: absolute;
+    right: 12px;
+    bottom: 66px;
+    left: 12px;
+    min-width: 0;
+    height: 46px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px;
+    color: #dce3ec;
+    background: transparent;
+    border: 0;
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+.sidebar-session:hover,
+.sidebar-session:focus-visible {
+    background: #171e28;
+    outline: none;
+}
+
+.sidebar-session-icon {
+    width: 32px;
+    height: 32px;
+    display: grid;
+    place-items: center;
+    flex: 0 0 auto;
+    color: #b8c8df;
+    background: #1c2633;
+    border: 1px solid #303d4d;
+    border-radius: 6px;
+}
+
+.sidebar-session-copy {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    line-height: 1.3;
+}
+
+.sidebar-session-copy strong,
+.sidebar-session-copy span {
+    max-width: 128px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.sidebar-session-copy strong {
+    font-size: 13px;
+}
+
+.sidebar-session-copy span {
+    color: #778497;
+    font-size: 11px;
 }
 
 .sidebar-summary .ant-typography {
@@ -176,6 +237,128 @@ body {
 
 .mobile-nav {
     display: none;
+}
+
+.mobile-nav-actions {
+    display: flex;
+    align-items: center;
+}
+
+.auth-loading {
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    background: #f4f6f8;
+}
+
+.login-screen {
+    min-height: 100vh;
+    display: grid;
+    grid-template-columns: minmax(360px, 46%) minmax(420px, 1fr);
+    background: #ffffff;
+}
+
+.login-identity {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    padding: 42px clamp(36px, 6vw, 88px);
+    color: #f7f9fc;
+    background: #111827;
+}
+
+.login-brand-line {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.login-brand-line > .ant-typography {
+    color: #f7f9fc;
+    font-size: 16px;
+    font-weight: 700;
+}
+
+.login-intro {
+    max-width: 560px;
+    margin: auto 0;
+}
+
+.login-intro h1.ant-typography {
+    max-width: 520px;
+    margin: 0 0 20px;
+    color: #ffffff;
+    font-size: 46px;
+    line-height: 1.15;
+    letter-spacing: 0;
+}
+
+.login-intro > .ant-typography {
+    color: #9faabd;
+    font-size: 17px;
+    line-height: 1.8;
+}
+
+.login-status {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding-top: 24px;
+    border-top: 1px solid #2b3545;
+}
+
+.login-status > span {
+    width: 36px;
+    height: 36px;
+    display: grid;
+    place-items: center;
+    color: #85aaff;
+    background: #18243a;
+    border-radius: 6px;
+}
+
+.login-status > div {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.login-status .ant-typography {
+    color: #e6ebf2;
+}
+
+.login-status .ant-typography:last-child {
+    color: #7f8b9d;
+    font-size: 12px;
+}
+
+.login-form-section {
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    padding: 48px;
+}
+
+.login-form-shell {
+    width: min(380px, 100%);
+    display: flex;
+    flex-direction: column;
+    gap: 28px;
+}
+
+.login-form-shell h2.ant-typography {
+    margin: 0 0 6px;
+    font-size: 28px;
+    letter-spacing: 0;
+}
+
+.login-form-shell .ant-form-item {
+    margin-bottom: 20px;
+}
+
+.login-form-shell .ant-input-affix-wrapper,
+.login-form-shell .ant-btn {
+    min-height: 44px;
 }
 
 .page-view {
@@ -5360,6 +5543,40 @@ body {
 }
 
 @media (max-width: 820px) {
+    .login-screen {
+        min-height: 100vh;
+        grid-template-columns: 1fr;
+        grid-template-rows: auto minmax(0, 1fr);
+    }
+
+    .login-identity {
+        min-height: 0;
+        padding: 24px 22px 28px;
+    }
+
+    .login-intro {
+        margin: 48px 0 28px;
+    }
+
+    .login-intro h1.ant-typography {
+        margin-bottom: 12px;
+        font-size: 34px;
+    }
+
+    .login-intro > .ant-typography {
+        font-size: 15px;
+    }
+
+    .login-status {
+        display: none;
+    }
+
+    .login-form-section {
+        min-height: 0;
+        place-items: start center;
+        padding: 36px 22px 48px;
+    }
+
     .quality-evaluation-page {
         padding: 20px 16px 28px;
     }

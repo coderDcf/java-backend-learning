@@ -1,4 +1,5 @@
 import { apiUrl } from './url'
+import { apiFetch } from './request'
 
 export type EvaluationStatus = 'COMPLETED' | 'FAILED' | 'CANCELLED'
 
@@ -55,7 +56,7 @@ interface ApiResponse<T> {
 async function request<T>(url: string, signal?: AbortSignal): Promise<T> {
   let response: Response
   try {
-    response = await fetch(url, { signal })
+    response = await apiFetch(url, { signal })
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') throw error
     throw new Error('无法连接后端服务，请确认 Spring Boot 已启动')

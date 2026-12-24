@@ -97,7 +97,7 @@ public class QualityEvaluationRunner {
         try {
             long startedAt = System.nanoTime();
             chatHistoryService.startEvaluationTurn(agent.id(), sessionId, taskId, testCase.userInput());
-            List<ChatPromptMessage> prompt = chatHistoryService.getPromptMessages(agent.id(), sessionId);
+            List<ChatPromptMessage> prompt = chatHistoryService.getEvaluationPromptMessages(agent.id(), sessionId);
             trace = traceService.start(
                     agent.id(),
                     sessionId,
@@ -115,7 +115,7 @@ public class QualityEvaluationRunner {
                     .timeout(Duration.ofMinutes(3))
                     .blockLast();
 
-            long messageId = chatHistoryService.saveAssistantMessage(
+            long messageId = chatHistoryService.saveEvaluationAssistantMessage(
                     agent.id(),
                     sessionId,
                     taskId,

@@ -39,7 +39,7 @@ class QualityEvaluationControllerTest {
 
     @Test
     void shouldVersionDatasetExecuteRulesAndKeepEvaluationSessionsOutOfChatHistory() throws Exception {
-        int conversationCount = chatHistoryService.listConversations(1L).size();
+        int conversationCount = chatHistoryService.listConversations(1L, 1L).size();
         String response = mockMvc.perform(post("/api/quality-evaluations/datasets")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(datasetJson("回归测试集", "本地对话链路已经接通。")))
@@ -79,7 +79,7 @@ class QualityEvaluationControllerTest {
                 .andExpect(jsonPath("$.data.caseRuns[0].traceRunId").isNumber())
                 .andExpect(jsonPath("$.data.caseRuns[0].scores.length()").value(2));
 
-        assertThat(chatHistoryService.listConversations(1L)).hasSize(conversationCount);
+        assertThat(chatHistoryService.listConversations(1L, 1L)).hasSize(conversationCount);
     }
 
     private String datasetJson(String name, String requiredText) {

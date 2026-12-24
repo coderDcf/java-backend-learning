@@ -82,21 +82,22 @@ class MultiAgentConcurrencyTest {
         assertThat(sessionsWithPrefix(agentA, sessionPrefixB)).isEmpty();
         assertThat(sessionsWithPrefix(agentB, sessionPrefixA)).isEmpty();
 
-        assertThat(chatHistoryService.getMessages(agentA, sessionPrefixA + 0))
+        assertThat(chatHistoryService.getMessages(1L, agentA, sessionPrefixA + 0))
                 .hasSize(2)
                 .allSatisfy(message -> assertThat(message.sessionId()).isEqualTo(sessionPrefixA + 0));
-        assertThat(chatHistoryService.getMessages(agentB, sessionPrefixB + 0).getLast().reasoning().model())
+        assertThat(chatHistoryService.getMessages(1L, agentB, sessionPrefixB + 0).getLast().reasoning().model())
                 .isEqualTo("qwen3.7-max");
-        assertThat(chatHistoryService.getMessages(agentB, sessionPrefixA + 0)).isEmpty();
+        assertThat(chatHistoryService.getMessages(1L, agentB, sessionPrefixA + 0)).isEmpty();
 
         assertThatThrownBy(() -> chatHistoryService.startTurn(
+                1L,
                 agentB,
                 sessionPrefixA + 0,
                 "task-cross-" + token,
                 "不应写入另一个 Agent 的会话"
         ))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("会话不属于当前 Agent");
+                .hasMessageContaining("会话不属于当前用户或 Agent");
     }
 
     private Future<?> submitTurn(
@@ -115,8 +116,9 @@ class MultiAgentConcurrencyTest {
             }
             AgentRuntimeConfig config = agentRuntimeService.requireActive(agentId);
             assertThat(config.modelName()).isEqualTo(expectedModel);
-            chatHistoryService.startTurn(agentId, sessionId, taskId, "用户消息 " + taskId);
+            chatHistoryService.startTurn(1L, agentId, sessionId, taskId, "用户消息 " + taskId);
             chatHistoryService.saveAssistantMessage(
+                    1L,
                     agentId,
                     sessionId,
                     taskId,
@@ -155,7 +157,7 @@ class MultiAgentConcurrencyTest {
     }
 
     private List<ConversationSummary> sessionsWithPrefix(long agentId, String prefix) {
-        return chatHistoryService.listConversations(agentId).stream()
+        return chatHistoryService.listConversations(1L, agentId).stream()
                 .filter(session -> session.sessionId().startsWith(prefix))
                 .toList();
     }

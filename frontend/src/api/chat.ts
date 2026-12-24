@@ -3,6 +3,7 @@ import type { TokenUsageDetails } from './tokenUsage'
 import type { KnowledgeSearchResult } from './knowledge'
 import type { KnowledgeTraceDetails, ReasoningTraceDetails } from './reasoning'
 import { apiUrl } from './url'
+import { apiFetch } from './request'
 
 export interface ChatStreamEvent {
   type:
@@ -56,7 +57,7 @@ export async function cancelAssistantMessage(
 ): Promise<boolean> {
   let response: Response
   try {
-    response = await fetch(apiUrl('/api/agents/messages/cancel', { agentId, sessionId, taskId }), {
+    response = await apiFetch(apiUrl('/api/agents/messages/cancel', { agentId, sessionId, taskId }), {
       method: 'POST',
       headers: { Accept: 'application/json' },
     })
@@ -90,7 +91,7 @@ export async function streamAssistantMessage(
   let response: Response
 
   try {
-    response = await fetch(apiUrl('/api/agents/messages', { agentId }), {
+    response = await apiFetch(apiUrl('/api/agents/messages', { agentId }), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

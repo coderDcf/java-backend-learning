@@ -1,4 +1,5 @@
 import { apiUrl } from './url'
+import { apiFetch } from './request'
 
 export interface DatabaseCatalogSummary {
   catalog: string | null
@@ -70,7 +71,7 @@ interface ApiResponse<T> {
 async function request<T>(url: string): Promise<T> {
   let response: Response
   try {
-    response = await fetch(url)
+    response = await apiFetch(url)
   } catch {
     throw new Error('无法连接后端服务，请确认 Spring Boot 已启动')
   }

@@ -65,7 +65,7 @@ interface ToolInputSchema {
   required?: string[]
 }
 
-export function McpServerManagement() {
+export function McpServerManagement({ readOnly = false }: { readOnly?: boolean }) {
   const { message } = AntdApp.useApp()
   const [form] = Form.useForm<McpServerInput>()
   const [toolForm] = Form.useForm<Record<string, unknown>>()
@@ -317,6 +317,7 @@ export function McpServerManagement() {
           <Switch
             size="small"
             checked={server.enabled}
+            disabled={readOnly}
             loading={statusId === server.id}
             aria-label={`${server.enabled ? '停用' : '启用'} ${server.name}`}
             onChange={(checked) => void changeStatus(server, checked)}
@@ -339,6 +340,8 @@ export function McpServerManagement() {
       fixed: 'right',
       render: (_, server) => (
         <Space size={2}>
+          {!readOnly && (
+            <>
           <Tooltip title={!server.enabled
             ? '请先启用服务'
             : !server.configured ? 'EMBEDDING_API_KEY 尚未配置' : '测试连接'}>
@@ -380,6 +383,8 @@ export function McpServerManagement() {
               </span>
             </Tooltip>
           </Popconfirm>
+            </>
+          )}
         </Space>
       ),
     },
@@ -401,7 +406,7 @@ export function McpServerManagement() {
               onClick={() => void loadServers(true)}
             />
           </Tooltip>
-          <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>添加 MCP 服务</Button>
+          {!readOnly && <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>添加 MCP 服务</Button>}
         </Space>
       </header>
 
@@ -453,14 +458,14 @@ export function McpServerManagement() {
           ) : (
             <Table<McpServerDetails>
               rowKey="id"
-              columns={columns}
+              columns={readOnly ? columns.filter((column) => column.key !== 'actions') : columns}
               dataSource={filteredServers}
               pagination={{ pageSize: 10, hideOnSinglePage: true }}
               scroll={{ x: 1080 }}
               locale={{
                 emptyText: (
                   <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有符合条件的 MCP 服务">
-                    {!query && statusFilter === 'ALL' && (
+                    {!readOnly && !query && statusFilter === 'ALL' && (
                       <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>添加 MCP 服务</Button>
                     )}
                   </Empty>

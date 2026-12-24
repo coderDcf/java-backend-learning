@@ -98,7 +98,7 @@ const THRESHOLD_RULES = new Set<EvaluationRuleType>([
   'MIN_CITATIONS',
 ])
 
-export function QualityEvaluationWorkbench() {
+export function QualityEvaluationWorkbench({ readOnly = false }: { readOnly?: boolean }) {
   const { message } = AntdApp.useApp()
   const { selectedAgent, error: agentError } = useAgentWorkspace()
   const selectedAgentId = selectedAgent?.id ?? null
@@ -258,9 +258,12 @@ export function QualityEvaluationWorkbench() {
     },
     {
       title: '操作',
+      key: 'actions',
       width: 110,
       render: (_, dataset) => (
         <Space size={2}>
+          {!readOnly && (
+            <>
           <Tooltip title="编辑并创建新版本">
             <Button type="text" icon={<EditOutlined />} onClick={() => void openEdit(dataset.id)} />
           </Tooltip>
@@ -273,6 +276,8 @@ export function QualityEvaluationWorkbench() {
               onClick={() => void runDataset(dataset)}
             />
           </Tooltip>
+            </>
+          )}
         </Space>
       ),
     },
@@ -341,7 +346,7 @@ export function QualityEvaluationWorkbench() {
           <Tooltip title="刷新">
             <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void loadData()} />
           </Tooltip>
-          <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>创建测试集</Button>
+          {!readOnly && <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>创建测试集</Button>}
         </Space>
       </header>
 
@@ -355,7 +360,7 @@ export function QualityEvaluationWorkbench() {
         <Table<DatasetSummary>
           rowKey="id"
           loading={loading}
-          columns={datasetColumns}
+          columns={readOnly ? datasetColumns.filter((column) => column.key !== 'actions') : datasetColumns}
           dataSource={datasets}
           pagination={false}
           scroll={{ x: 760 }}

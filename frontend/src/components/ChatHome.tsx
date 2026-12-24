@@ -46,6 +46,7 @@ import {
 import { createCompactId } from '../utils/ids'
 import { getToolDisplayName } from '../utils/toolLabels'
 import { useAgentWorkspace } from '../contexts/AgentWorkspaceContext'
+import { useAuth } from '../contexts/AuthContext'
 import { BlurText } from './BlurText'
 import ElectricBorder from './ElectricBorder'
 import GlowCursor from './GlowCursor'
@@ -322,12 +323,12 @@ const STARTERS = [
   },
 ] as const
 
-function activeSessionKey(agentId: number): string {
-  return `${ACTIVE_SESSION_KEY}.${agentId}`
+function activeSessionKey(userId: number, agentId: number): string {
+  return `${ACTIVE_SESSION_KEY}.${userId}.${agentId}`
 }
 
-function getActiveSessionId(agentId: number): string {
-  const key = activeSessionKey(agentId)
+function getActiveSessionId(userId: number, agentId: number): string {
+  const key = activeSessionKey(userId, agentId)
   const existing = sessionStorage.getItem(key)
   if (existing) return existing
   const sessionId = createCompactId()
@@ -467,6 +468,7 @@ function ToolExecutionPanel({ tool, onToggle }: ToolExecutionPanelProps) {
 }
 
 export function ChatHome() {
+  const { user } = useAuth()
   const {
     activeAgents,
     selectedAgent,
@@ -475,6 +477,7 @@ export function ChatHome() {
     selectAgent,
   } = useAgentWorkspace()
   const selectedAgentId = selectedAgent?.id ?? null
+  const userId = user?.id ?? 0
   const [draft, setDraft] = useState('')
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [responding, setResponding] = useState(false)
@@ -562,8 +565,8 @@ export function ChatHome() {
     setGenerationStatus(null)
     setShowScrollToBottom(false)
     keepChatPinnedToBottom.current = true
-    setSessionId(selectedAgentId === null ? '' : getActiveSessionId(selectedAgentId))
-  }, [selectedAgentId])
+    setSessionId(selectedAgentId === null || userId === 0 ? '' : getActiveSessionId(userId, selectedAgentId))
+  }, [selectedAgentId, userId])
 
   useEffect(() => {
     void loadHistory()
@@ -825,7 +828,7 @@ export function ChatHome() {
       setSessionId(session.sessionId)
       keepChatPinnedToBottom.current = true
       setShowScrollToBottom(false)
-      sessionStorage.setItem(activeSessionKey(selectedAgentId), session.sessionId)
+      sessionStorage.setItem(activeSessionKey(userId, selectedAgentId), session.sessionId)
       setDraft('')
       setError(null)
       setHistoryOpen(false)
@@ -850,7 +853,7 @@ export function ChatHome() {
     keepChatPinnedToBottom.current = true
     setShowScrollToBottom(false)
     const nextSessionId = createCompactId()
-    sessionStorage.setItem(activeSessionKey(selectedAgentId), nextSessionId)
+    sessionStorage.setItem(activeSessionKey(userId, selectedAgentId), nextSessionId)
     setSessionId(nextSessionId)
     void loadHistory()
   }

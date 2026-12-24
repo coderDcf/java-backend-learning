@@ -59,7 +59,7 @@ class LocalToolRegistryTest {
         String uniqueId = UUID.randomUUID().toString();
         String sessionId = "session-" + uniqueId;
         String taskId = "task-" + uniqueId;
-        chatHistoryService.startTurn(1L, sessionId, taskId, "英雄联盟怎么玩？");
+        chatHistoryService.startTurn(1L, 1L, sessionId, taskId, "英雄联盟怎么玩？");
 
         List<ToolCallEvent> events = new ArrayList<>();
         ToolRunContext runContext = new ToolRunContext(1L, sessionId, taskId, events::add);
@@ -106,7 +106,7 @@ class LocalToolRegistryTest {
         assertThat(auditRecord.get("response_json").toString()).contains("召唤师峡谷");
         assertThat(((Number) auditRecord.get("duration_ms")).longValue()).isNotNegative();
 
-        assertThat(chatHistoryService.deleteConversation(1L, sessionId)).isTrue();
+        assertThat(chatHistoryService.deleteConversation(1L, 1L, sessionId)).isTrue();
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM conversation WHERE session_id = ?",
                 Integer.class,
@@ -129,7 +129,7 @@ class LocalToolRegistryTest {
         String uniqueId = UUID.randomUUID().toString();
         String sessionId = "session-" + uniqueId;
         String taskId = "task-" + uniqueId;
-        chatHistoryService.startTurn(1L, sessionId, taskId, "搜索 Spring AI MCP");
+        chatHistoryService.startTurn(1L, 1L, sessionId, taskId, "搜索 Spring AI MCP");
 
         ToolExecutionDetails execution = toolExecutionService.start(
                 1L,
@@ -146,6 +146,6 @@ class LocalToolRegistryTest {
                 String.class,
                 execution.id()
         )).isEqualTo("MCP");
-        assertThat(chatHistoryService.deleteConversation(1L, sessionId)).isTrue();
+        assertThat(chatHistoryService.deleteConversation(1L, 1L, sessionId)).isTrue();
     }
 }

@@ -69,6 +69,26 @@ npm run dev
 
 访问 <http://localhost:5173>。Vite 会把 `/api` 请求代理到 <http://localhost:8080>。
 
+### 登录账号
+
+首次启动会创建两个本地账号：
+
+- 管理员：`admin` / `change-me-admin`
+- 普通用户：`user` / `change-me-user`
+
+生产或共享环境启动前必须通过环境变量覆盖默认账号和密码：
+
+```bash
+export APP_ADMIN_USERNAME=admin
+export APP_ADMIN_PASSWORD='replace-with-a-strong-password'
+export APP_ADMIN_DISPLAY_NAME='系统管理员'
+export APP_USER_USERNAME=user
+export APP_USER_PASSWORD='replace-with-another-strong-password'
+export APP_USER_DISPLAY_NAME='普通用户'
+```
+
+管理员可以修改 Agent、Skill、MCP、知识库和质量评测配置；普通用户可以查看共享配置、检索知识库并使用 Agent。对话记录按登录账号隔离。初始账号只在 `app_user` 为空时创建，修改环境变量不会覆盖已有密码。
+
 接入千问时设置：
 
 ```bash

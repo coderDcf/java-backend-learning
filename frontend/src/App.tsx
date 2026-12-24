@@ -7,12 +7,14 @@ import {
   DatabaseOutlined,
   ExperimentOutlined,
   LeftOutlined,
+  LogoutOutlined,
   MenuOutlined,
   MessageOutlined,
   RobotOutlined,
   RightOutlined,
   TableOutlined,
   ToolOutlined,
+  UserOutlined,
 } from '@ant-design/icons'
 import { ChatHome } from './components/ChatHome'
 import { ToolCatalog } from './components/ToolCatalog'
@@ -23,6 +25,9 @@ import { AgentManagement } from './components/AgentManagement'
 import { SkillManagement } from './components/SkillManagement'
 import { McpServerManagement } from './components/McpServerManagement'
 import { QualityEvaluationWorkbench } from './components/QualityEvaluationWorkbench'
+import { LoginScreen } from './components/LoginScreen'
+import { AgentWorkspaceProvider } from './contexts/AgentWorkspaceContext'
+import { useAuth } from './contexts/AuthContext'
 
 const { Sider } = Layout
 const { Text } = Typography
@@ -69,6 +74,17 @@ const PAGE_SUMMARIES: Record<PageKey, { title: string; description: string }> = 
 }
 
 export default function App() {
+  const { user } = useAuth()
+  if (!user) return <LoginScreen />
+  return (
+    <AgentWorkspaceProvider>
+      <Workbench />
+    </AgentWorkspaceProvider>
+  )
+}
+
+function Workbench() {
+  const { user, isAdmin, logout } = useAuth()
   const [activePage, setActivePage] = useState<PageKey>('assistant')
   const [visitedPages, setVisitedPages] = useState<ReadonlySet<PageKey>>(
     () => new Set<PageKey>(['assistant']),
@@ -76,6 +92,20 @@ export default function App() {
   const [navExpanded, setNavExpanded] = useState(false)
   const showingAssistant = activePage === 'assistant'
   const pageSummary = PAGE_SUMMARIES[activePage]
+  const sessionMenu = {
+    items: [
+      {
+        key: 'identity',
+        label: `${user?.displayName} · ${isAdmin ? '管理员' : '只读成员'}`,
+        disabled: true,
+      },
+      { type: 'divider' as const },
+      { key: 'logout', icon: <LogoutOutlined />, label: '退出登录' },
+    ],
+    onClick: ({ key }: { key: string }) => {
+      if (key === 'logout') void logout()
+    },
+  }
 
   const openPage = (page: PageKey) => {
     setActivePage(page)
@@ -164,6 +194,18 @@ export default function App() {
           </div>
         )}
 
+        <Dropdown trigger={['click']} menu={sessionMenu} placement="topRight">
+          <button className="sidebar-session" type="button" aria-label="账号菜单">
+            <span className="sidebar-session-icon"><UserOutlined /></span>
+            {navExpanded && (
+              <span className="sidebar-session-copy">
+                <strong>{user?.displayName}</strong>
+                <span>{isAdmin ? '管理员' : '只读成员'}</span>
+              </span>
+            )}
+          </button>
+        </Dropdown>
+
         <Tooltip title={navExpanded ? '收起菜单' : '展开菜单'} placement="right">
           <Button
             className="nav-collapse-button"
@@ -181,9 +223,13 @@ export default function App() {
             <span className="brand-mark"><RobotOutlined /></span>
             <Text strong>Agent 工作台</Text>
           </div>
-          <Dropdown
-            trigger={['click']}
-            menu={{
+          <div className="mobile-nav-actions">
+            <Dropdown trigger={['click']} menu={sessionMenu}>
+              <Button type="text" icon={<UserOutlined />} aria-label="账号菜单" />
+            </Dropdown>
+            <Dropdown
+              trigger={['click']}
+              menu={{
               selectedKeys: [activePage],
               onClick: ({ key }) => openPage(key as PageKey),
               items: [
@@ -197,10 +243,11 @@ export default function App() {
                 { key: 'evaluation', icon: <ExperimentOutlined />, label: '运行追踪' },
                 { key: 'database', icon: <TableOutlined />, label: '数据库结构' },
               ],
-            }}
-          >
-            <Button type="text" icon={<MenuOutlined />} aria-label="切换页面" />
-          </Dropdown>
+              }}
+            >
+              <Button type="text" icon={<MenuOutlined />} aria-label="切换页面" />
+            </Dropdown>
+          </div>
         </header>
 
         {visitedPages.has('assistant') && (
@@ -210,17 +257,17 @@ export default function App() {
         )}
         {visitedPages.has('agents') && (
           <div className={`page-view${activePage === 'agents' ? '' : ' page-view-hidden'}`}>
-            <AgentManagement />
+            <AgentManagement readOnly={!isAdmin} />
           </div>
         )}
         {visitedPages.has('skills') && (
           <div className={`page-view${activePage === 'skills' ? '' : ' page-view-hidden'}`}>
-            <SkillManagement />
+            <SkillManagement readOnly={!isAdmin} />
           </div>
         )}
         {visitedPages.has('mcp') && (
           <div className={`page-view${activePage === 'mcp' ? '' : ' page-view-hidden'}`}>
-            <McpServerManagement />
+            <McpServerManagement readOnly={!isAdmin} />
           </div>
         )}
         {visitedPages.has('tools') && (
@@ -230,7 +277,7 @@ export default function App() {
         )}
         {visitedPages.has('knowledge') && (
           <div className={`page-view${activePage === 'knowledge' ? '' : ' page-view-hidden'}`}>
-            <KnowledgeBaseManager />
+            <KnowledgeBaseManager readOnly={!isAdmin} />
           </div>
         )}
         {visitedPages.has('database') && (
@@ -245,7 +292,7 @@ export default function App() {
         )}
         {visitedPages.has('quality') && (
           <div className={`page-view${activePage === 'quality' ? '' : ' page-view-hidden'}`}>
-            <QualityEvaluationWorkbench />
+            <QualityEvaluationWorkbench readOnly={!isAdmin} />
           </div>
         )}
       </Layout>

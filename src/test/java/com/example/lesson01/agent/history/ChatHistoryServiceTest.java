@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
 
 @SpringBootTest
@@ -27,21 +28,42 @@ class ChatHistoryServiceTest {
     private JdbcTemplate jdbcTemplate;
 
     @Test
+    void shouldRejectSessionIdOwnedByAnotherUser() {
+        String uniqueId = UUID.randomUUID().toString();
+        String sessionId = "session-owner-" + uniqueId;
+        chatHistoryService.startTurn(1L, 1L, sessionId, "task-owner-" + uniqueId, "管理员会话");
+        long regularUserId = jdbcTemplate.queryForObject(
+                "SELECT id FROM app_user WHERE role = 'USER' ORDER BY id LIMIT 1",
+                Long.class
+        );
+
+        assertThatThrownBy(() -> chatHistoryService.startTurn(
+                regularUserId,
+                1L,
+                sessionId,
+                "task-other-user-" + uniqueId,
+                "不应写入其他用户的会话"
+        ))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("会话不属于当前用户或 Agent");
+    }
+
+    @Test
     void shouldKeepFullHistoryButLimitPromptToRecentCompleteTurns() {
         String uniqueId = UUID.randomUUID().toString();
         String sessionId = "session-" + uniqueId;
 
         for (int turn = 1; turn <= 5; turn++) {
             String taskId = "task-" + turn + "-" + uniqueId;
-            chatHistoryService.startTurn(1L, sessionId, taskId, "user-" + turn);
-            chatHistoryService.saveAssistantMessage(1L, sessionId, taskId, "assistant-" + turn);
+            chatHistoryService.startTurn(1L, 1L, sessionId, taskId, "user-" + turn);
+            chatHistoryService.saveAssistantMessage(1L, 1L, sessionId, taskId, "assistant-" + turn);
         }
 
-        chatHistoryService.startTurn(1L, sessionId, "task-6-" + uniqueId, "user-6");
+        chatHistoryService.startTurn(1L, 1L, sessionId, "task-6-" + uniqueId, "user-6");
 
-        List<ChatPromptMessage> promptMessages = chatHistoryService.getPromptMessages(1L, sessionId);
+        List<ChatPromptMessage> promptMessages = chatHistoryService.getPromptMessages(1L, 1L, sessionId);
 
-        assertThat(chatHistoryService.getMessages(1L, sessionId)).hasSize(11);
+        assertThat(chatHistoryService.getMessages(1L, 1L, sessionId)).hasSize(11);
         assertThat(promptMessages)
                 .hasSize(9)
                 .extracting(ChatPromptMessage::role, ChatPromptMessage::content)
@@ -74,8 +96,9 @@ class ChatHistoryServiceTest {
                 List.of()
         );
 
-        chatHistoryService.startTurn(1L, sessionId, taskId, "解释一下依赖注入");
+        chatHistoryService.startTurn(1L, 1L, sessionId, taskId, "解释一下依赖注入");
         chatHistoryService.saveAssistantMessage(
+                1L,
                 1L,
                 sessionId,
                 taskId,
@@ -84,7 +107,7 @@ class ChatHistoryServiceTest {
                 reasoning
         );
 
-        StoredChatMessage assistantMessage = chatHistoryService.getMessages(1L, sessionId).getLast();
+        StoredChatMessage assistantMessage = chatHistoryService.getMessages(1L, 1L, sessionId).getLast();
         assertThat(assistantMessage.role()).isEqualTo("ASSISTANT");
         assertThat(assistantMessage.usage()).isEqualTo(usage);
         assertThat(assistantMessage.reasoning()).isEqualTo(reasoning);
@@ -95,7 +118,7 @@ class ChatHistoryServiceTest {
         String uniqueId = UUID.randomUUID().toString();
         String sessionId = "session-delete-evaluation-" + uniqueId;
         String taskId = "task-delete-evaluation-" + uniqueId;
-        chatHistoryService.startTurn(1L, sessionId, taskId, "需要评测的问题");
+        chatHistoryService.startTurn(1L, 1L, sessionId, taskId, "需要评测的问题");
 
         EvaluationTraceContext trace = evaluationTraceService.start(
                 1L,
@@ -120,7 +143,7 @@ class ChatHistoryServiceTest {
                 runId
         )).isPositive();
 
-        assertThat(chatHistoryService.deleteConversation(1L, sessionId)).isTrue();
+        assertThat(chatHistoryService.deleteConversation(1L, 1L, sessionId)).isTrue();
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM evaluation_run WHERE agent_id = ? AND session_id = ?",
                 Integer.class,

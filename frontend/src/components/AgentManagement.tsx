@@ -51,7 +51,7 @@ const DEFAULT_AGENT_SLUG = 'java-learning-assistant'
 
 type StatusFilter = 'ALL' | 'ACTIVE' | 'INACTIVE'
 
-export function AgentManagement() {
+export function AgentManagement({ readOnly = false }: { readOnly?: boolean }) {
   const { message } = AntdApp.useApp()
   const { refreshAgents } = useAgentWorkspace()
   const [form] = Form.useForm<AgentInput>()
@@ -347,6 +347,7 @@ export function AgentManagement() {
           <Switch
             size="small"
             checked={agent.active}
+            disabled={readOnly}
             loading={statusAgentId === agent.id}
             aria-label={`${agent.active ? '停用' : '启用'} ${agent.name}`}
             onChange={(checked) => void changeStatus(agent, checked)}
@@ -369,6 +370,8 @@ export function AgentManagement() {
       fixed: 'right',
       render: (_, agent) => (
         <Space size={2}>
+          {!readOnly && (
+            <>
           <Tooltip title="编辑 Agent">
             <Button
               type="text"
@@ -402,6 +405,8 @@ export function AgentManagement() {
               </Tooltip>
             </Popconfirm>
           )}
+            </>
+          )}
         </Space>
       ),
     },
@@ -423,7 +428,7 @@ export function AgentManagement() {
               onClick={() => void loadAgents(true)}
             />
           </Tooltip>
-          <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>创建 Agent</Button>
+          {!readOnly && <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>创建 Agent</Button>}
         </Space>
       </header>
 
@@ -463,14 +468,14 @@ export function AgentManagement() {
           ) : (
             <Table<AgentDetails>
               rowKey="id"
-              columns={columns}
+              columns={readOnly ? columns.filter((column) => column.key !== 'actions') : columns}
               dataSource={filteredAgents}
               pagination={{ pageSize: 10, hideOnSinglePage: true }}
               scroll={{ x: 940 }}
               locale={{
                 emptyText: (
                   <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有符合条件的 Agent">
-                    {!query && statusFilter === 'ALL' && (
+                    {!readOnly && !query && statusFilter === 'ALL' && (
                       <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>创建 Agent</Button>
                     )}
                   </Empty>

@@ -11,9 +11,10 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Set;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
-import static org.mockito.ArgumentMatchers.any;
 
 @ExtendWith(MockitoExtension.class)
 class KnowledgeConsistencyReconcilerTest {
@@ -64,7 +65,7 @@ class KnowledgeConsistencyReconcilerTest {
     }
 
     @Test
-    void shouldDeleteOldFileThatIsNoLongerReferencedByDatabase() {
+    void shouldKeepOldFileThatIsNoLongerReferencedByDatabase() {
         Path orphan = Path.of("target/orphan-knowledge-file.txt").toAbsolutePath().normalize();
         when(repository.listReadyDocumentsAfterId(0L, 100)).thenReturn(List.of());
         when(repository.listStoragePaths()).thenReturn(Set.of());
@@ -72,7 +73,7 @@ class KnowledgeConsistencyReconcilerTest {
 
         new KnowledgeConsistencyReconciler(repository, vectorIndex, dispatcher, fileStorage).reconcile();
 
-        verify(fileStorage).delete(orphan);
+        verify(fileStorage, never()).delete(any(Path.class));
     }
 
     private KnowledgeDocument document(long id, Path path) {

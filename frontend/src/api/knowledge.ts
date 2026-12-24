@@ -1,4 +1,5 @@
 import { apiUrl } from './url'
+import { apiFetch } from './request'
 
 export interface KnowledgeBaseSummary {
   id: number
@@ -49,7 +50,7 @@ interface ApiResponse<T> {
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   let response: Response
   try {
-    response = await fetch(url, init)
+    response = await apiFetch(url, init)
   } catch {
     throw new Error('无法连接后端服务，请确认 Spring Boot 已启动')
   }

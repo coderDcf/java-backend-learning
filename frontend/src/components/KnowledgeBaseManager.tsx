@@ -92,7 +92,7 @@ function previewType(fileName: string): 'PDF' | 'MARKDOWN' | 'TEXT' | 'DOCX' {
   return 'TEXT'
 }
 
-export function KnowledgeBaseManager() {
+export function KnowledgeBaseManager({ readOnly = false }: { readOnly?: boolean }) {
   const { message } = AntdApp.useApp()
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [bases, setBases] = useState<KnowledgeBaseSummary[]>([])
@@ -330,7 +330,7 @@ export function KnowledgeBaseManager() {
               onClick={() => setPreviewDocument(document)}
             />
           </Tooltip>
-          <Tooltip title="重新索引">
+          {!readOnly && <Tooltip title="重新索引">
             <Button
               type="text"
               icon={<ReloadOutlined />}
@@ -342,8 +342,8 @@ export function KnowledgeBaseManager() {
                 await loadDocuments(selectedBaseId, true)
               })()}
             />
-          </Tooltip>
-          <Popconfirm
+          </Tooltip>}
+          {!readOnly && <Popconfirm
             title="删除文档"
             description="文档与对应向量将同时删除。"
             okText="删除"
@@ -364,18 +364,18 @@ export function KnowledgeBaseManager() {
                 aria-label={`删除 ${document.fileName}`}
               />
             </Tooltip>
-          </Popconfirm>
+          </Popconfirm>}
         </Space>
       ),
     },
-  ], [loadBases, loadDocuments, message, selectedBaseId])
+  ], [loadBases, loadDocuments, message, readOnly, selectedBaseId])
 
   return (
     <main className="knowledge-manager">
       <header className="knowledge-page-header">
         <div><Title level={2}>知识库</Title></div>
         <Space>
-          <Button icon={<PlusOutlined />} onClick={() => setCreateOpen(true)}>新建知识库</Button>
+          {!readOnly && <Button icon={<PlusOutlined />} onClick={() => setCreateOpen(true)}>新建知识库</Button>}
           <input
             ref={fileInputRef}
             type="file"
@@ -386,7 +386,7 @@ export function KnowledgeBaseManager() {
               if (file) void handleUpload(file)
             }}
           />
-          <Button
+          {!readOnly && <Button
             type="primary"
             icon={<CloudUploadOutlined />}
             loading={uploading}
@@ -394,7 +394,7 @@ export function KnowledgeBaseManager() {
             onClick={() => fileInputRef.current?.click()}
           >
             上传文档
-          </Button>
+          </Button>}
         </Space>
       </header>
 

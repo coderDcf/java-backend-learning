@@ -3,6 +3,7 @@ import type { TokenUsageDetails } from './tokenUsage'
 import type { KnowledgeSearchResult } from './knowledge'
 import type { ReasoningTraceDetails } from './reasoning'
 import { apiUrl } from './url'
+import { apiFetch } from './request'
 
 export interface ConversationSummary {
   sessionId: string
@@ -42,7 +43,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   let response: Response
 
   try {
-    response = await fetch(url, init)
+    response = await apiFetch(url, init)
   } catch {
     throw new Error('无法连接后端服务，请确认 Spring Boot 已启动')
   }

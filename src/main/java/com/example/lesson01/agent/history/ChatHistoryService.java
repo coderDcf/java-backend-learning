@@ -37,20 +37,21 @@ public class ChatHistoryService {
     }
 
     @Transactional
-    public void startTurn(long agentId, String sessionId, String taskId, String userMessage) {
+    public void startTurn(long userId, long agentId, String sessionId, String taskId, String userMessage) {
         synchronized (sessionLock(sessionId)) {
-            startTurnLocked(agentId, sessionId, taskId, userMessage, "CHAT");
+            startTurnLocked(userId, agentId, sessionId, taskId, userMessage, "CHAT");
         }
     }
 
     @Transactional
     public void startEvaluationTurn(long agentId, String sessionId, String taskId, String userMessage) {
         synchronized (sessionLock(sessionId)) {
-            startTurnLocked(agentId, sessionId, taskId, userMessage, "EVALUATION");
+            startTurnLocked(null, agentId, sessionId, taskId, userMessage, "EVALUATION");
         }
     }
 
     private void startTurnLocked(
+            Long userId,
             long agentId,
             String sessionId,
             String taskId,
@@ -61,22 +62,23 @@ public class ChatHistoryService {
             throw new IllegalArgumentException("taskId 已存在: " + taskId);
         }
 
-        Long conversationId = findConversationId(agentId, sessionId);
+        Long conversationId = findConversationId(userId, agentId, sessionId);
         if (conversationId == null) {
             if (sessionExists(sessionId)) {
-                throw new IllegalArgumentException("会话不属于当前 Agent: " + sessionId);
+                throw new IllegalArgumentException("会话不属于当前用户或 Agent: " + sessionId);
             }
             jdbcTemplate.update(
                     """
-                    INSERT INTO conversation (agent_id, session_id, title, source_type)
-                    VALUES (?, ?, ?, ?)
+                    INSERT INTO conversation (user_id, agent_id, session_id, title, source_type)
+                    VALUES (?, ?, ?, ?, ?)
                     """,
+                    userId,
                     agentId,
                     sessionId,
                     createTitle(userMessage),
                     sourceType
             );
-            conversationId = findConversationId(agentId, sessionId);
+            conversationId = findConversationId(userId, agentId, sessionId);
             if (conversationId == null) {
                 throw new IllegalStateException("会话创建后无法读取: " + sessionId);
             }
@@ -97,23 +99,31 @@ public class ChatHistoryService {
     }
 
     @Transactional
-    public void saveAssistantMessage(long agentId, String sessionId, String taskId, String content) {
-        saveAssistantMessage(agentId, sessionId, taskId, content, null);
+    public void saveAssistantMessage(
+            long userId,
+            long agentId,
+            String sessionId,
+            String taskId,
+            String content
+    ) {
+        saveAssistantMessage(userId, agentId, sessionId, taskId, content, null);
     }
 
     @Transactional
     public long saveAssistantMessage(
+            long userId,
             long agentId,
             String sessionId,
             String taskId,
             String content,
             TokenUsageDetails usage
     ) {
-        return saveAssistantMessage(agentId, sessionId, taskId, content, usage, null);
+        return saveAssistantMessage(userId, agentId, sessionId, taskId, content, usage, null);
     }
 
     @Transactional
     public long saveAssistantMessage(
+            long userId,
             long agentId,
             String sessionId,
             String taskId,
@@ -121,7 +131,42 @@ public class ChatHistoryService {
             TokenUsageDetails usage,
             ReasoningTraceDetails reasoning
     ) {
-        Long conversationId = findConversationId(agentId, sessionId);
+        return saveAssistantMessageForOwner(userId, agentId, sessionId, taskId, content, usage, reasoning);
+    }
+
+    @Transactional
+    public long saveEvaluationAssistantMessage(
+            long agentId,
+            String sessionId,
+            String taskId,
+            String content,
+            TokenUsageDetails usage
+    ) {
+        return saveEvaluationAssistantMessage(agentId, sessionId, taskId, content, usage, null);
+    }
+
+    @Transactional
+    public long saveEvaluationAssistantMessage(
+            long agentId,
+            String sessionId,
+            String taskId,
+            String content,
+            TokenUsageDetails usage,
+            ReasoningTraceDetails reasoning
+    ) {
+        return saveAssistantMessageForOwner(null, agentId, sessionId, taskId, content, usage, reasoning);
+    }
+
+    private long saveAssistantMessageForOwner(
+            Long userId,
+            long agentId,
+            String sessionId,
+            String taskId,
+            String content,
+            TokenUsageDetails usage,
+            ReasoningTraceDetails reasoning
+    ) {
+        Long conversationId = findConversationId(userId, agentId, sessionId);
         if (conversationId == null) {
             throw new IllegalStateException("会话不存在: " + sessionId);
         }
@@ -165,11 +210,11 @@ public class ChatHistoryService {
         return key.longValue();
     }
 
-    public List<ConversationSummary> listConversations(long agentId) {
-        return listConversations(agentId, 1, 20).items();
+    public List<ConversationSummary> listConversations(long userId, long agentId) {
+        return listConversations(userId, agentId, 1, 20).items();
     }
 
-    public ConversationPage listConversations(long agentId, int page, int pageSize) {
+    public ConversationPage listConversations(long userId, long agentId, int page, int pageSize) {
         int normalizedPage = Math.max(page, 1);
         int normalizedPageSize = Math.min(Math.max(pageSize, 1), 100);
         long offset = (long) (normalizedPage - 1) * normalizedPageSize;
@@ -179,7 +224,7 @@ public class ChatHistoryService {
                        COUNT(m.id) AS message_count
                 FROM conversation c
                 LEFT JOIN chat_message m ON m.conversation_id = c.id
-                WHERE c.agent_id = ? AND c.source_type = 'CHAT'
+                WHERE c.user_id = ? AND c.agent_id = ? AND c.source_type = 'CHAT'
                 GROUP BY c.id, c.session_id, c.title, c.created_at, c.updated_at
                 ORDER BY c.updated_at DESC, c.id DESC
                 LIMIT ? OFFSET ?
@@ -191,6 +236,7 @@ public class ChatHistoryService {
                         toLocalDateTime(resultSet.getTimestamp("created_at")),
                         toLocalDateTime(resultSet.getTimestamp("updated_at"))
                 ),
+                userId,
                 agentId,
                 normalizedPageSize + 1,
                 offset
@@ -202,10 +248,10 @@ public class ChatHistoryService {
         return new ConversationPage(List.copyOf(items), normalizedPage, normalizedPageSize, hasMore);
     }
 
-    public List<StoredChatMessage> getMessages(long agentId, String sessionId) {
-        Map<String, List<StoredToolExecution>> toolsByTaskId = getToolExecutions(agentId, sessionId).stream()
+    public List<StoredChatMessage> getMessages(long userId, long agentId, String sessionId) {
+        Map<String, List<StoredToolExecution>> toolsByTaskId = getToolExecutions(userId, agentId, sessionId).stream()
                 .collect(Collectors.groupingBy(StoredToolExecution::taskId));
-        Map<Long, List<KnowledgeSearchResult>> citationsByMessageId = getCitations(agentId, sessionId).stream()
+        Map<Long, List<KnowledgeSearchResult>> citationsByMessageId = getCitations(userId, agentId, sessionId).stream()
                 .collect(Collectors.groupingBy(
                         StoredCitation::messageId,
                         Collectors.mapping(StoredCitation::citation, Collectors.toList())
@@ -220,7 +266,7 @@ public class ChatHistoryService {
                        m.reasoning_citation_count, m.reasoning_tool_count
                 FROM chat_message m
                 JOIN conversation c ON c.id = m.conversation_id
-                WHERE c.agent_id = ? AND c.session_id = ?
+                WHERE c.user_id = ? AND c.agent_id = ? AND c.session_id = ?
                 ORDER BY m.created_at, m.id
                 """,
                 (resultSet, rowNumber) -> new StoredChatMessage(
@@ -256,14 +302,15 @@ public class ChatHistoryService {
                                 )
                                 : null
                 ),
+                userId,
                 agentId,
                 sessionId
         );
     }
 
     @Transactional
-    public boolean deleteConversation(long agentId, String sessionId) {
-        Long conversationId = findConversationId(agentId, sessionId);
+    public boolean deleteConversation(long userId, long agentId, String sessionId) {
+        Long conversationId = findConversationId(userId, agentId, sessionId);
         if (conversationId == null) {
             return false;
         }
@@ -301,7 +348,7 @@ public class ChatHistoryService {
         ) == 1;
     }
 
-    private List<StoredToolExecution> getToolExecutions(long agentId, String sessionId) {
+    private List<StoredToolExecution> getToolExecutions(long userId, long agentId, String sessionId) {
         return jdbcTemplate.query(
                 """
                 SELECT te.id, te.tool_name, te.source_type, te.status,
@@ -310,7 +357,7 @@ public class ChatHistoryService {
                 FROM tool_execution te
                 JOIN chat_message m ON m.id = te.message_id
                 JOIN conversation c ON c.id = te.conversation_id
-                WHERE c.agent_id = ? AND c.session_id = ?
+                WHERE c.user_id = ? AND c.agent_id = ? AND c.session_id = ?
                 ORDER BY te.created_at, te.id
                 """,
                 (resultSet, rowNumber) -> new StoredToolExecution(
@@ -326,12 +373,13 @@ public class ChatHistoryService {
                         ),
                         resultSet.getString("task_id")
                 ),
+                userId,
                 agentId,
                 sessionId
         );
     }
 
-    private List<StoredCitation> getCitations(long agentId, String sessionId) {
+    private List<StoredCitation> getCitations(long userId, long agentId, String sessionId) {
         return jdbcTemplate.query(
                 """
                 SELECT mc.message_id, mc.chunk_id, mc.document_id, mc.score, mc.excerpt,
@@ -341,7 +389,7 @@ public class ChatHistoryService {
                 JOIN conversation c ON c.id = m.conversation_id
                 JOIN knowledge_document kd ON kd.id = mc.document_id
                 JOIN knowledge_chunk kc ON kc.id = mc.chunk_id
-                WHERE c.agent_id = ? AND c.session_id = ?
+                WHERE c.user_id = ? AND c.agent_id = ? AND c.session_id = ?
                 ORDER BY mc.message_id, mc.citation_order
                 """,
                 (resultSet, rowNumber) -> new StoredCitation(
@@ -357,18 +405,28 @@ public class ChatHistoryService {
                                 resultSet.getDouble("score")
                         )
                 ),
+                userId,
                 agentId,
                 sessionId
         );
     }
 
-    public List<ChatPromptMessage> getPromptMessages(long agentId, String sessionId) {
+    public List<ChatPromptMessage> getPromptMessages(long userId, long agentId, String sessionId) {
+        return getPromptMessagesForOwner(userId, agentId, sessionId);
+    }
+
+    public List<ChatPromptMessage> getEvaluationPromptMessages(long agentId, String sessionId) {
+        return getPromptMessagesForOwner(null, agentId, sessionId);
+    }
+
+    private List<ChatPromptMessage> getPromptMessagesForOwner(Long userId, long agentId, String sessionId) {
         List<ChatPromptMessage> recentMessages = jdbcTemplate.query(
                 """
                 SELECT m.role, m.content
                 FROM chat_message m
                 JOIN conversation c ON c.id = m.conversation_id
-                WHERE c.agent_id = ? AND c.session_id = ?
+                WHERE ((? IS NULL AND c.user_id IS NULL) OR c.user_id = ?)
+                  AND c.agent_id = ? AND c.session_id = ?
                 ORDER BY m.created_at DESC, m.id DESC
                 LIMIT ?
                 """,
@@ -376,6 +434,8 @@ public class ChatHistoryService {
                         resultSet.getString("role"),
                         resultSet.getString("content")
                 ),
+                userId,
+                userId,
                 agentId,
                 sessionId,
                 PROMPT_MESSAGE_LIMIT
@@ -386,10 +446,20 @@ public class ChatHistoryService {
                 .toList();
     }
 
-    private Long findConversationId(long agentId, String sessionId) {
+    public boolean ownsConversation(long userId, long agentId, String sessionId) {
+        return findConversationId(userId, agentId, sessionId) != null;
+    }
+
+    private Long findConversationId(Long userId, long agentId, String sessionId) {
         List<Long> ids = jdbcTemplate.query(
-                "SELECT id FROM conversation WHERE agent_id = ? AND session_id = ?",
+                """
+                SELECT id FROM conversation
+                WHERE ((? IS NULL AND user_id IS NULL) OR user_id = ?)
+                  AND agent_id = ? AND session_id = ?
+                """,
                 (resultSet, rowNumber) -> resultSet.getLong("id"),
+                userId,
+                userId,
                 agentId,
                 sessionId
         );

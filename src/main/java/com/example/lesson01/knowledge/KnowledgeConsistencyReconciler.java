@@ -64,13 +64,7 @@ public class KnowledgeConsistencyReconciler {
             if (referencedPaths.contains(path)) {
                 continue;
             }
-            try {
-                fileStorage.delete(path);
-                LOGGER.warn("知识库对账已删除孤儿文件: {}", path);
-            }
-            catch (RuntimeException error) {
-                LOGGER.warn("知识库孤儿文件清理失败 path={}", path, error);
-            }
+            LOGGER.warn("知识库对账发现孤儿文件并保留，等待人工处理: {}", path);
         }
     }
 

@@ -43,6 +43,13 @@ class AssistantControllerTest {
     void shouldCancelTheRequestedActiveGeneration() throws Exception {
         String sessionId = "session-cancel-test-0001";
         String taskId = "task-cancel-test-0001";
+        jdbcTemplate.update(
+                """
+                INSERT INTO conversation (user_id, agent_id, session_id, title, source_type)
+                VALUES (1, 1, ?, '终止测试', 'CHAT')
+                """,
+                sessionId
+        );
         ActiveGenerationRegistry.ActiveGeneration generation = activeGenerationRegistry.register(
                 1L,
                 sessionId,
@@ -361,7 +368,7 @@ class AssistantControllerTest {
         );
         for (int index = 1; index <= 21; index++) {
             jdbcTemplate.update(
-                    "INSERT INTO conversation (agent_id, session_id, title) VALUES (?, ?, ?)",
+                    "INSERT INTO conversation (user_id, agent_id, session_id, title) VALUES (1, ?, ?, ?)",
                     agentId,
                     "session-page-" + String.format("%04d", index),
                     "会话标题 " + index
