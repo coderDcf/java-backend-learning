@@ -39,11 +39,24 @@ public class ChatHistoryService {
     @Transactional
     public void startTurn(long agentId, String sessionId, String taskId, String userMessage) {
         synchronized (sessionLock(sessionId)) {
-            startTurnLocked(agentId, sessionId, taskId, userMessage);
+            startTurnLocked(agentId, sessionId, taskId, userMessage, "CHAT");
         }
     }
 
-    private void startTurnLocked(long agentId, String sessionId, String taskId, String userMessage) {
+    @Transactional
+    public void startEvaluationTurn(long agentId, String sessionId, String taskId, String userMessage) {
+        synchronized (sessionLock(sessionId)) {
+            startTurnLocked(agentId, sessionId, taskId, userMessage, "EVALUATION");
+        }
+    }
+
+    private void startTurnLocked(
+            long agentId,
+            String sessionId,
+            String taskId,
+            String userMessage,
+            String sourceType
+    ) {
         if (taskExists(taskId)) {
             throw new IllegalArgumentException("taskId 已存在: " + taskId);
         }
@@ -54,10 +67,14 @@ public class ChatHistoryService {
                 throw new IllegalArgumentException("会话不属于当前 Agent: " + sessionId);
             }
             jdbcTemplate.update(
-                    "INSERT INTO conversation (agent_id, session_id, title) VALUES (?, ?, ?)",
+                    """
+                    INSERT INTO conversation (agent_id, session_id, title, source_type)
+                    VALUES (?, ?, ?, ?)
+                    """,
                     agentId,
                     sessionId,
-                    createTitle(userMessage)
+                    createTitle(userMessage),
+                    sourceType
             );
             conversationId = findConversationId(agentId, sessionId);
             if (conversationId == null) {
@@ -162,7 +179,7 @@ public class ChatHistoryService {
                        COUNT(m.id) AS message_count
                 FROM conversation c
                 LEFT JOIN chat_message m ON m.conversation_id = c.id
-                WHERE c.agent_id = ?
+                WHERE c.agent_id = ? AND c.source_type = 'CHAT'
                 GROUP BY c.id, c.session_id, c.title, c.created_at, c.updated_at
                 ORDER BY c.updated_at DESC, c.id DESC
                 LIMIT ? OFFSET ?

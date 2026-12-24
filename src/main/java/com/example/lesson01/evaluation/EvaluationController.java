@@ -8,10 +8,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.util.List;
-
 import static com.example.lesson01.evaluation.EvaluationModels.RunDetails;
-import static com.example.lesson01.evaluation.EvaluationModels.RunSummary;
+import static com.example.lesson01.evaluation.EvaluationModels.RunPage;
 
 @RestController
 @RequestMapping("/api/evaluations")
@@ -28,17 +26,18 @@ public class EvaluationController {
     }
 
     @GetMapping(value = "/runs", params = "!runId")
-    public ApiResponse<List<RunSummary>> listRuns(
+    public ApiResponse<RunPage> listRuns(
             @RequestParam long agentId,
             @RequestParam(required = false) String query,
             @RequestParam(required = false) String status,
-            @RequestParam(defaultValue = "100") int limit
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "20") int pageSize
     ) {
         agentRuntimeService.get(agentId);
         return ApiResponse.success(
                 HttpStatus.OK,
                 "查询成功",
-                evaluationTraceService.listRuns(agentId, query, status, limit)
+                evaluationTraceService.listRuns(agentId, query, status, page, pageSize)
         );
     }
 

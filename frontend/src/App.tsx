@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Button, Dropdown, Layout, Menu, Tooltip, Typography } from 'antd'
 import {
+  AuditOutlined,
   BookOutlined,
   ApiOutlined,
   DatabaseOutlined,
@@ -21,11 +22,12 @@ import { EvaluationWorkbench } from './components/EvaluationWorkbench'
 import { AgentManagement } from './components/AgentManagement'
 import { SkillManagement } from './components/SkillManagement'
 import { McpServerManagement } from './components/McpServerManagement'
+import { QualityEvaluationWorkbench } from './components/QualityEvaluationWorkbench'
 
 const { Sider } = Layout
 const { Text } = Typography
 
-type PageKey = 'assistant' | 'agents' | 'skills' | 'mcp' | 'knowledge' | 'database' | 'evaluation' | 'tools'
+type PageKey = 'assistant' | 'agents' | 'skills' | 'mcp' | 'knowledge' | 'database' | 'evaluation' | 'quality' | 'tools'
 
 const PAGE_SUMMARIES: Record<PageKey, { title: string; description: string }> = {
   assistant: {
@@ -57,8 +59,12 @@ const PAGE_SUMMARIES: Record<PageKey, { title: string; description: string }> = 
     description: '浏览当前连接可见的表、字段、索引和外键。',
   },
   evaluation: {
-    title: '对话评测',
+    title: '运行追踪',
     description: '审查 Agent 的模型请求、工具调用和响应结果。',
+  },
+  quality: {
+    title: '质量评测',
+    description: '使用版本化测试集和确定性规则执行 Agent 回归评测。',
   },
 }
 
@@ -134,9 +140,14 @@ export default function App() {
               label: '工具管理',
             },
             {
+              key: 'quality',
+              icon: <AuditOutlined />,
+              label: '质量评测',
+            },
+            {
               key: 'evaluation',
               icon: <ExperimentOutlined />,
-              label: '对话评测',
+              label: '运行追踪',
             },
             {
               key: 'database',
@@ -182,7 +193,8 @@ export default function App() {
                 { key: 'mcp', icon: <ApiOutlined />, label: 'MCP 管理' },
                 { key: 'knowledge', icon: <DatabaseOutlined />, label: '知识库' },
                 { key: 'tools', icon: <ToolOutlined />, label: '工具管理' },
-                { key: 'evaluation', icon: <ExperimentOutlined />, label: '对话评测' },
+                { key: 'quality', icon: <AuditOutlined />, label: '质量评测' },
+                { key: 'evaluation', icon: <ExperimentOutlined />, label: '运行追踪' },
                 { key: 'database', icon: <TableOutlined />, label: '数据库结构' },
               ],
             }}
@@ -229,6 +241,11 @@ export default function App() {
         {visitedPages.has('evaluation') && (
           <div className={`page-view${activePage === 'evaluation' ? '' : ' page-view-hidden'}`}>
             <EvaluationWorkbench />
+          </div>
+        )}
+        {visitedPages.has('quality') && (
+          <div className={`page-view${activePage === 'quality' ? '' : ' page-view-hidden'}`}>
+            <QualityEvaluationWorkbench />
           </div>
         )}
       </Layout>

@@ -160,8 +160,15 @@ Skill 以 `activate_skill_*` 工具按需暴露给模型，初始系统提示只
 - `GET /api/agents/sessions/messages?agentId={agentId}&sessionId={sessionId}`：读取指定 Agent 的会话消息。
 - `DELETE /api/agents/sessions?agentId={agentId}&sessionId={sessionId}`：删除指定 Agent 的会话及关联记录。
 - `GET /api/agents/tools?agentId={agentId}`：读取指定 Agent 当前可用的工具。
-- `GET /api/evaluations/runs?agentId={agentId}`：读取指定 Agent 的评测运行。
-- `GET /api/evaluations/runs?agentId={agentId}&runId={runId}`：读取指定 Agent 的评测详情。
+- `GET /api/evaluations/runs?agentId={agentId}&page=1&pageSize=20`：分页读取指定 Agent 的运行追踪记录。
+- `GET /api/evaluations/runs?agentId={agentId}&runId={runId}`：读取指定 Agent 的运行追踪详情。
+- `GET /api/quality-evaluations/datasets`：读取版本化质量评测测试集。
+- `POST /api/quality-evaluations/datasets`：创建测试集及首个版本。
+- `PUT /api/quality-evaluations/datasets?datasetId={id}`：基于编辑结果创建不可变的新版本。
+- `POST /api/quality-evaluations/experiments`：提交 Agent 质量评测批次。
+- `GET /api/quality-evaluations/experiments?agentId={agentId}`：读取指定 Agent 的评测批次。
+
+质量评测批次使用提交时的 Agent 配置快照和固定测试集版本执行。确定性评分支持期望答案、参考事实、包含/禁止内容、正则、耗时、Token、必需/禁止工具、最少引用数和 JSON 有效性；每条用例会关联完整运行追踪。批次状态持久化在数据库中，应用重启后会恢复未完成任务。
 - `GET /api/knowledge-bases`：读取知识库列表。
 - `POST /api/knowledge-bases`：创建知识库。
 - `GET /api/knowledge-bases/documents?knowledgeBaseId={id}`：读取知识文档及处理状态。

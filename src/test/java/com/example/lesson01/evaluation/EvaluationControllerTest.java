@@ -71,9 +71,11 @@ class EvaluationControllerTest {
 
         mockMvc.perform(get("/api/evaluations/runs")
                         .param("agentId", "1")
-                        .param("limit", "1"))
+                        .param("pageSize", "1"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.length()").value(1));
+                .andExpect(jsonPath("$.data.items.length()").value(1))
+                .andExpect(jsonPath("$.data.page").value(1))
+                .andExpect(jsonPath("$.data.pageSize").value(1));
     }
 
     @Test
@@ -94,7 +96,7 @@ class EvaluationControllerTest {
                         .param("agentId", "1")
                         .param("query", taskId))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data[0].status").value("CANCELLED"));
+                .andExpect(jsonPath("$.data.items[0].status").value("CANCELLED"));
 
         EvaluationModels.RunSummary run = evaluationTraceService
                 .listRuns(1L, taskId, "CANCELLED")
@@ -140,10 +142,10 @@ class EvaluationControllerTest {
                         .param("agentId", "1")
                         .param("query", taskId))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data[0].agentId").value(1))
-                .andExpect(jsonPath("$.data[0].taskId").value(taskId))
-                .andExpect(jsonPath("$.data[0].status").value("COMPLETED"))
-                .andExpect(jsonPath("$.data[0].eventCount", greaterThan(5)));
+                .andExpect(jsonPath("$.data.items[0].agentId").value(1))
+                .andExpect(jsonPath("$.data.items[0].taskId").value(taskId))
+                .andExpect(jsonPath("$.data.items[0].status").value("COMPLETED"))
+                .andExpect(jsonPath("$.data.items[0].eventCount", greaterThan(5)));
 
         mockMvc.perform(get("/api/evaluations/runs")
                         .param("agentId", "1")
@@ -182,13 +184,13 @@ class EvaluationControllerTest {
                         .param("agentId", "1")
                         .param("query", isolatedTaskId))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.length()").value(0));
+                .andExpect(jsonPath("$.data.items.length()").value(0));
 
         mockMvc.perform(get("/api/evaluations/runs")
                         .param("agentId", "1")
                         .param("runId", String.valueOf(isolatedRun.id())))
                 .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.message", containsString("评测运行不存在")));
+                .andExpect(jsonPath("$.message", containsString("运行追踪不存在")));
 
         mockMvc.perform(get("/api/evaluations/runs")
                         .param("agentId", String.valueOf(secondAgentId))
@@ -196,6 +198,43 @@ class EvaluationControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.agentId").value(secondAgentId))
                 .andExpect(jsonPath("$.data.taskId").value(isolatedTaskId));
+    }
+
+    @Test
+    void shouldPageTraceRunsTwentyAtATime() throws Exception {
+        String queryToken = "trace-page-" + System.nanoTime();
+        for (int index = 0; index < 21; index++) {
+            EvaluationTraceContext trace = evaluationTraceService.start(
+                    1L,
+                    "session-" + queryToken + "-" + index,
+                    "task-" + queryToken + "-" + index,
+                    "stub",
+                    "stub",
+                    queryToken + " question " + index
+            );
+            evaluationTraceService.complete(trace, "answer " + index, null);
+        }
+
+        mockMvc.perform(get("/api/evaluations/runs")
+                        .param("agentId", "1")
+                        .param("query", queryToken)
+                        .param("page", "1")
+                        .param("pageSize", "20"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items.length()").value(20))
+                .andExpect(jsonPath("$.data.page").value(1))
+                .andExpect(jsonPath("$.data.pageSize").value(20))
+                .andExpect(jsonPath("$.data.hasMore").value(true));
+
+        mockMvc.perform(get("/api/evaluations/runs")
+                        .param("agentId", "1")
+                        .param("query", queryToken)
+                        .param("page", "2")
+                        .param("pageSize", "20"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items.length()").value(1))
+                .andExpect(jsonPath("$.data.page").value(2))
+                .andExpect(jsonPath("$.data.hasMore").value(false));
     }
 
     private long insertAgent() {

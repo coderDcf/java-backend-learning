@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 
 import static com.example.lesson01.evaluation.EvaluationModels.RunDetails;
+import static com.example.lesson01.evaluation.EvaluationModels.RunPage;
 import static com.example.lesson01.evaluation.EvaluationModels.RunSummary;
 import static com.example.lesson01.evaluation.EvaluationModels.TraceEvent;
 
@@ -127,10 +128,22 @@ public class EvaluationTraceService {
     }
 
     public List<RunSummary> listRuns(long agentId, String query, String status, int limit) {
+        return listRuns(agentId, query, status, 1, limit).items();
+    }
+
+    public RunPage listRuns(
+            long agentId,
+            String query,
+            String status,
+            int page,
+            int pageSize
+    ) {
         String normalizedQuery = query == null ? "" : query.strip().toLowerCase();
         String normalizedStatus = status == null ? "" : status.strip().toUpperCase();
-        int normalizedLimit = Math.min(Math.max(limit, 1), 200);
-        return jdbcTemplate.query(
+        int normalizedPage = Math.max(page, 1);
+        int normalizedPageSize = Math.min(Math.max(pageSize, 1), 100);
+        long offset = (long) (normalizedPage - 1) * normalizedPageSize;
+        List<RunSummary> runs = jdbcTemplate.query(
                 """
                 SELECT id, agent_id, session_id, task_id, status, provider, model_name,
                        user_message, response_text, prompt_tokens, completion_tokens,
@@ -141,7 +154,7 @@ public class EvaluationTraceService {
                        OR LOWER(user_message) LIKE ? OR LOWER(model_name) LIKE ?)
                   AND (? = '' OR status = ?)
                 ORDER BY started_at DESC, id DESC
-                LIMIT ?
+                LIMIT ? OFFSET ?
                 """,
                 (resultSet, rowNumber) -> new RunSummary(
                         resultSet.getLong("id"),
@@ -169,8 +182,12 @@ public class EvaluationTraceService {
                 like(normalizedQuery),
                 normalizedStatus,
                 normalizedStatus,
-                normalizedLimit
+                normalizedPageSize + 1,
+                offset
         );
+        boolean hasMore = runs.size() > normalizedPageSize;
+        List<RunSummary> items = hasMore ? runs.subList(0, normalizedPageSize) : runs;
+        return new RunPage(List.copyOf(items), normalizedPage, normalizedPageSize, hasMore);
     }
 
     public RunDetails getRun(long agentId, long runId) {
@@ -207,9 +224,17 @@ public class EvaluationTraceService {
                 runId
         );
         if (runs.isEmpty()) {
-            throw new IllegalArgumentException("评测运行不存在: " + runId);
+            throw new IllegalArgumentException("运行追踪不存在: " + runId);
         }
         return runs.getFirst();
+    }
+
+    public Long findRunId(String taskId) {
+        return jdbcTemplate.query(
+                "SELECT id FROM evaluation_run WHERE task_id = ?",
+                (resultSet, rowNumber) -> resultSet.getLong("id"),
+                taskId
+        ).stream().findFirst().orElse(null);
     }
 
     private void persist(
@@ -258,7 +283,7 @@ public class EvaluationTraceService {
 
         Number key = keyHolder.getKey();
         if (key == null) {
-            throw new IllegalStateException("评测运行保存后未返回 ID");
+            throw new IllegalStateException("运行追踪保存后未返回 ID");
         }
         saveEvents(key.longValue(), events);
     }

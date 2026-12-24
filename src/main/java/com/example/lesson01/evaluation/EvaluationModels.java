@@ -27,6 +27,14 @@ public final class EvaluationModels {
     ) {
     }
 
+    public record RunPage(
+            List<RunSummary> items,
+            int page,
+            int pageSize,
+            boolean hasMore
+    ) {
+    }
+
     public record TraceEvent(
             long id,
             int sequence,

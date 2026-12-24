@@ -415,7 +415,7 @@ public class AssistantController {
             evaluationTraceService.fail(trace, error);
         }
         catch (RuntimeException traceError) {
-            LOGGER.warn("评测追踪保存失败", traceError);
+            LOGGER.warn("运行追踪保存失败", traceError);
         }
     }
 
@@ -455,7 +455,7 @@ public class AssistantController {
             evaluationTraceService.cancel(trace, partialResponse, usage);
         }
         catch (RuntimeException traceError) {
-            LOGGER.warn("终止评测追踪保存失败", traceError);
+            LOGGER.warn("终止运行追踪保存失败", traceError);
         }
     }
 

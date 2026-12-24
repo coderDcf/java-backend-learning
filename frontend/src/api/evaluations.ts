@@ -39,6 +39,13 @@ export interface EvaluationRunDetails extends Omit<EvaluationRunSummary, 'respon
   events: EvaluationTraceEvent[]
 }
 
+export interface EvaluationRunPage {
+  items: EvaluationRunSummary[]
+  page: number
+  pageSize: number
+  hasMore: boolean
+}
+
 interface ApiResponse<T> {
   success: boolean
   message: string
@@ -63,9 +70,19 @@ async function request<T>(url: string, signal?: AbortSignal): Promise<T> {
 
 export function getEvaluationRuns(
   agentId: number,
+  page = 1,
+  pageSize = 20,
+  query?: string,
+  status?: EvaluationStatus,
   signal?: AbortSignal,
-): Promise<EvaluationRunSummary[]> {
-  return request<EvaluationRunSummary[]>(apiUrl('/api/evaluations/runs', { agentId, limit: 100 }), signal)
+): Promise<EvaluationRunPage> {
+  return request<EvaluationRunPage>(apiUrl('/api/evaluations/runs', {
+    agentId,
+    page,
+    pageSize,
+    query,
+    status,
+  }), signal)
 }
 
 export function getEvaluationRun(
