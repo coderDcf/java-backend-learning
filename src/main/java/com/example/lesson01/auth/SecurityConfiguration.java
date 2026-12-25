@@ -81,6 +81,7 @@ public class SecurityConfiguration {
                         .authenticated()
                         .requestMatchers(HttpMethod.DELETE, "/api/agents/sessions").authenticated()
                         .requestMatchers(HttpMethod.POST, "/api/knowledge-bases/search").authenticated()
+                        .requestMatchers(HttpMethod.GET, "/api/evaluations/**").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/**").authenticated()
                         .requestMatchers("/api/**").hasRole("ADMIN")
                         .anyRequest().permitAll()

@@ -6,6 +6,16 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [react()],
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks: {
+            'react-vendor': ['react', 'react-dom', 'react-dom/client', 'scheduler'],
+            'icons-vendor': ['@ant-design/icons'],
+          },
+        },
+      },
+    },
     server: {
       port: 5173,
       proxy: {

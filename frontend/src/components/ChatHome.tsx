@@ -1,40 +1,23 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type UIEvent } from 'react'
-import { Alert, Button, Empty, Flex, Input, Popconfirm, Select, Spin, Tooltip, Typography } from 'antd'
-import ReactMarkdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
+import { Alert, Button, Flex, Input, Select, Tooltip, Typography } from 'antd'
 import {
   BookOutlined,
-  BulbOutlined,
-  CheckOutlined,
-  CheckCircleOutlined,
-  CloseOutlined,
-  CloseCircleOutlined,
   CompassOutlined,
-  CopyOutlined,
-  DatabaseOutlined,
-  DeleteOutlined,
   DownOutlined,
-  HistoryOutlined,
   LoadingOutlined,
   MenuFoldOutlined,
-  PlusOutlined,
-  ReloadOutlined,
-  RightOutlined,
   RobotOutlined,
-  SearchOutlined,
   SendOutlined,
   StopOutlined,
-  ToolOutlined,
   ThunderboltOutlined,
   UserOutlined,
 } from '@ant-design/icons'
 import { cancelAssistantMessage, streamAssistantMessage } from '../api/chat'
-import type { ToolExecutionDetails, ToolExecutionStatus } from '../api/toolExecution'
+import type { ToolExecutionDetails } from '../api/toolExecution'
 import type { TokenUsageDetails } from '../api/tokenUsage'
 import type { KnowledgeSearchResult } from '../api/knowledge'
 import type {
   KnowledgeTraceDetails,
-  ReasoningTraceDetails,
   ThinkingStepDetails,
 } from '../api/reasoning'
 import {
@@ -50,24 +33,11 @@ import { useAuth } from '../contexts/AuthContext'
 import { BlurText } from './BlurText'
 import ElectricBorder from './ElectricBorder'
 import GlowCursor from './GlowCursor'
+import { ChatConversation, type ChatMessage } from './chat/ChatConversation'
+import { ChatHistoryPanel } from './chat/ChatHistoryPanel'
 
 const { Paragraph, Text, Title } = Typography
 const ACTIVE_SESSION_KEY = 'lol-guide-assistant.session-id'
-
-interface ChatMessage {
-  id: string
-  role: 'user' | 'assistant'
-  content: string
-  taskId: string
-  createdAt: string
-  usage?: TokenUsageDetails | null
-  tools?: ToolActivity[]
-  citations?: KnowledgeSearchResult[]
-  reasoning?: ReasoningTraceDetails | null
-  reasoningContent?: string | null
-  thinkingSteps?: ThinkingStepDetails[]
-  cancelled?: boolean
-}
 
 interface ActiveTurn {
   agentId: number
@@ -75,12 +45,6 @@ interface ActiveTurn {
   taskId: string
   assistantId: string
   controller: AbortController
-}
-
-type ToolActivity = ToolExecutionDetails
-
-function formatReasoningDuration(value: number): string {
-  return value < 1000 ? `${value} ms` : `${(value / 1000).toFixed(1)} s`
 }
 
 function appendReasoningThinkingStep(
@@ -164,138 +128,6 @@ function upsertToolThinkingStep(
   return steps
 }
 
-function ThinkingProcessPanel({
-  steps,
-  streaming,
-  onToggle,
-}: {
-  steps: ThinkingStepDetails[]
-  streaming: boolean
-  onToggle: (element: HTMLDetailsElement, open: boolean) => void
-}) {
-  const bodyRef = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    if (streaming && bodyRef.current) {
-      bodyRef.current.scrollTop = bodyRef.current.scrollHeight
-    }
-  }, [steps, streaming])
-
-  return (
-    <details
-      className="thinking-process-panel"
-      open={streaming || undefined}
-      onToggle={(event) => onToggle(event.currentTarget, event.currentTarget.open)}
-    >
-      <summary>
-        <span className="thinking-process-icon">
-          {streaming ? <LoadingOutlined spin /> : <BulbOutlined />}
-        </span>
-        <span>{streaming ? '正在思考' : '思考过程'}</span>
-        <span>{steps.length} 个步骤</span>
-        <RightOutlined />
-      </summary>
-      <div ref={bodyRef} className="thinking-process-content">
-        {steps.map((step) => (
-          <div className={`thinking-step is-${step.type.toLowerCase()}`} key={step.id}>
-            <span className="thinking-step-marker">
-              {step.type === 'KNOWLEDGE' && <DatabaseOutlined />}
-              {step.type === 'TOOL' && <ToolOutlined />}
-              {step.type === 'REASONING' && <BulbOutlined />}
-            </span>
-            <div className="thinking-step-main">
-              {step.type === 'REASONING' && (
-                <>
-                  <Text strong>{step.title}</Text>
-                  <div className="thinking-reasoning-text">{step.content}</div>
-                </>
-              )}
-              {step.type === 'KNOWLEDGE' && step.knowledge && (
-                <KnowledgeThinkingStep step={step} onToggle={onToggle} />
-              )}
-              {step.type === 'TOOL' && step.tool && (
-                <ToolExecutionPanel tool={step.tool} onToggle={onToggle} />
-              )}
-            </div>
-          </div>
-        ))}
-      </div>
-    </details>
-  )
-}
-
-function KnowledgeThinkingStep({
-  step,
-  onToggle,
-}: {
-  step: ThinkingStepDetails
-  onToggle: (element: HTMLDetailsElement, open: boolean) => void
-}) {
-  const knowledge = step.knowledge!
-  const status = knowledge.status === 'RUNNING'
-    ? '查询中'
-    : knowledge.status === 'FAILED' ? '查询失败' : `命中 ${knowledge.resultCount} 个片段`
-  return (
-    <div className="thinking-knowledge-step">
-      <div className="thinking-step-heading">
-        <Text strong>查询知识库</Text>
-        <span className={`thinking-step-status is-${knowledge.status.toLowerCase()}`}>{status}</span>
-      </div>
-      <Text code>{knowledge.query}</Text>
-      {knowledge.durationMs !== null && (
-        <Text type="secondary">{formatReasoningDuration(knowledge.durationMs)}</Text>
-      )}
-      {knowledge.errorMessage && <Text type="danger">{knowledge.errorMessage}</Text>}
-      {step.citations.map((citation, index) => (
-        <details
-          className="thinking-citation"
-          key={citation.chunkId}
-          onToggle={(event) => onToggle(event.currentTarget, event.currentTarget.open)}
-        >
-          <summary>
-            <span>{index + 1}</span>
-            <span>{citation.fileName}</span>
-            <span>{(citation.score * 100).toFixed(0)}%</span>
-            <RightOutlined />
-          </summary>
-          <Paragraph>{citation.excerpt}</Paragraph>
-        </details>
-      ))}
-    </div>
-  )
-}
-
-function ReasoningPanel({
-  reasoning,
-  onToggle,
-}: {
-  reasoning: ReasoningTraceDetails
-  onToggle: (element: HTMLDetailsElement, open: boolean) => void
-}) {
-  return (
-    <details
-      className="reasoning-panel"
-      onToggle={(event) => onToggle(event.currentTarget, event.currentTarget.open)}
-    >
-      <summary>
-        <span className="reasoning-panel-icon"><BulbOutlined /></span>
-        <span>回答依据</span>
-        <span>{reasoning.model}</span>
-        <RightOutlined />
-      </summary>
-      <div className="reasoning-panel-body">
-        <Paragraph>{reasoning.summary}</Paragraph>
-        <dl>
-          <div><dt>模型</dt><dd>{reasoning.model}</dd></div>
-          <div><dt>响应耗时</dt><dd>{formatReasoningDuration(reasoning.durationMs)}</dd></div>
-          <div><dt>知识片段</dt><dd>{reasoning.citationCount}</dd></div>
-          <div><dt>工具调用</dt><dd>{reasoning.toolCount}</dd></div>
-        </dl>
-      </div>
-    </details>
-  )
-}
-
 const STARTERS = [
   {
     icon: <UserOutlined />,
@@ -336,31 +168,6 @@ function getActiveSessionId(userId: number, agentId: number): string {
   return sessionId
 }
 
-function formatTime(value: string): string {
-  return new Intl.DateTimeFormat('zh-CN', {
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).format(new Date(value))
-}
-
-function formatMessageTime(value: string): string {
-  const date = new Date(value)
-  const now = new Date()
-  const isToday = date.getFullYear() === now.getFullYear()
-    && date.getMonth() === now.getMonth()
-    && date.getDate() === now.getDate()
-
-  return new Intl.DateTimeFormat('zh-CN', {
-    ...(isToday ? {} : { month: '2-digit', day: '2-digit' }),
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).format(date)
-}
-
 async function writeClipboardText(content: string): Promise<void> {
   if (navigator.clipboard) {
     try {
@@ -380,91 +187,6 @@ async function writeClipboardText(content: string): Promise<void> {
   const copied = document.execCommand('copy')
   textArea.remove()
   if (!copied) throw new Error('复制失败')
-}
-
-function toolStatusLabel(status: ToolExecutionStatus): string {
-  if (status === 'SUCCESS') return '执行成功'
-  if (status === 'FAILED') return '执行失败'
-  return '执行中'
-}
-
-function toolStatusClass(status: ToolExecutionStatus): string {
-  if (status === 'SUCCESS') return 'completed'
-  if (status === 'FAILED') return 'failed'
-  return 'running'
-}
-
-function formatToolPayload(value: string | null): string {
-  if (!value) return '暂无数据'
-  try {
-    return JSON.stringify(JSON.parse(value), null, 2)
-  } catch {
-    return value
-  }
-}
-
-function formatToolStartedAt(value: string): string {
-  return new Intl.DateTimeFormat('zh-CN', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  }).format(new Date(value))
-}
-
-interface ToolExecutionPanelProps {
-  tool: ToolActivity
-  onToggle: (element: HTMLDetailsElement, open: boolean) => void
-}
-
-function ToolExecutionPanel({ tool, onToggle }: ToolExecutionPanelProps) {
-  const [open, setOpen] = useState(false)
-
-  return (
-    <details
-      className={`tool-activity tool-activity-${toolStatusClass(tool.status)}`}
-      open={open}
-      onToggle={(event) => {
-        const nextOpen = event.currentTarget.open
-        setOpen(nextOpen)
-        onToggle(event.currentTarget, nextOpen)
-      }}
-    >
-      <summary className="tool-activity-summary">
-        <span className="tool-activity-icon" aria-hidden="true">
-          {tool.status === 'RUNNING' && <LoadingOutlined spin />}
-          {tool.status === 'SUCCESS' && <CheckCircleOutlined />}
-          {tool.status === 'FAILED' && <CloseCircleOutlined />}
-        </span>
-        <ToolOutlined aria-hidden="true" />
-        <span className="tool-activity-name">{getToolDisplayName(tool.name)}</span>
-        <span className="tool-activity-status">{toolStatusLabel(tool.status)}</span>
-        <span className="tool-activity-duration">
-          {tool.durationMs === null ? '等待结果' : `${tool.durationMs} ms`}
-        </span>
-        <RightOutlined className="tool-activity-chevron" aria-hidden="true" />
-      </summary>
-      <div className="tool-activity-details">
-        <dl className="tool-activity-meta">
-          <div><dt>工具标识</dt><dd>{tool.name}</dd></div>
-          <div><dt>调用来源</dt><dd>{tool.sourceType}</dd></div>
-          <div><dt>开始时间</dt><dd>{formatToolStartedAt(tool.startedAt)}</dd></div>
-          <div><dt>执行耗时</dt><dd>{tool.durationMs === null ? '执行中' : `${tool.durationMs} ms`}</dd></div>
-        </dl>
-        <div className="tool-activity-payload">
-          <span>请求参数</span>
-          <pre>{formatToolPayload(tool.request)}</pre>
-        </div>
-        <div className="tool-activity-payload">
-          <span>{tool.status === 'FAILED' ? '错误信息' : '执行结果'}</span>
-          <pre>{formatToolPayload(tool.response)}</pre>
-        </div>
-      </div>
-    </details>
-  )
 }
 
 export function ChatHome() {
@@ -918,137 +640,28 @@ export function ChatHome() {
           onClick={() => setHistoryOpen(false)}
         />
 
-        <aside className="history-panel" aria-label="历史对话">
-          <header className="history-panel-header">
-            <div>
-              <span className="history-panel-mark"><HistoryOutlined /></span>
-              <div>
-                <Text strong>历史对话</Text>
-                <Text>{historyLoading ? '正在同步' : `已加载 ${historyWithActiveSession.length} 个会话`}</Text>
-              </div>
-            </div>
-            <Tooltip title="关闭历史">
-              <Button
-                className="history-panel-close"
-                type="text"
-                icon={<CloseOutlined />}
-                aria-label="关闭历史对话"
-                onClick={() => setHistoryOpen(false)}
-              />
-            </Tooltip>
-          </header>
-
-          <Button
-            className="history-new-button"
-            type="primary"
-            icon={<PlusOutlined />}
-            disabled={selectedAgentId === null}
-            onClick={startNewConversation}
-          >
-            新对话
-          </Button>
-
-          <Input
-            className="history-search"
-            allowClear
-            prefix={<SearchOutlined />}
-            placeholder="搜索历史对话"
-            aria-label="搜索历史对话"
-            value={historyQuery}
-            onChange={(event) => setHistoryQuery(event.target.value)}
-          />
-
-          <div className="history-list-heading">
-            <Text>最近</Text>
-            <Tooltip title="刷新历史">
-              <Button
-                type="text"
-                icon={<ReloadOutlined spin={historyLoading} />}
-                aria-label="刷新历史对话"
-                onClick={() => void loadHistory()}
-              />
-            </Tooltip>
-          </div>
-
-          {historyError && (
-            <Alert
-              className="chat-history-error"
-              type="error"
-              showIcon
-              title={historyError}
-            />
-          )}
-
-          {historyLoading && historyWithActiveSession.length === 0 ? (
-            <Flex className="chat-history-loading" align="center" justify="center"><Spin /></Flex>
-          ) : filteredHistory.length === 0 ? (
-            <Empty
-              image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description={historyQuery ? '没有匹配的对话' : '开始第一次对话吧'}
-            />
-          ) : (
-            <div className="history-panel-list" onScroll={handleHistoryScroll}>
-              {filteredHistory.map((session) => {
-                const generating = responding && session.sessionId === sessionId
-                return (
-                <div
-                  key={session.sessionId}
-                  className={`history-panel-row${session.sessionId === sessionId && messages.length > 0 ? ' is-active' : ''}${generating ? ' is-loading' : ''}`}
-                >
-                  <button
-                    type="button"
-                    className="history-panel-open"
-                    disabled={responding || openingSessionId !== null || deletingSessionId !== null}
-                    onClick={() => void openConversation(session)}
-                  >
-                    <span className="history-panel-row-main">
-                      <span className="history-panel-row-title">
-                        {(generating || openingSessionId === session.sessionId) && <LoadingOutlined spin />}
-                        {session.title}
-                      </span>
-                      {generating && (
-                        <span className="history-panel-row-preview">
-                          {generationStatus ?? '正在生成回答'}
-                        </span>
-                      )}
-                    </span>
-                    <span className="history-panel-row-time">
-                      {generating ? '生成中' : formatTime(session.updatedAt)}
-                    </span>
-                  </button>
-                  <Popconfirm
-                    title="删除这个对话？"
-                    description="消息和工具调用记录将永久删除。"
-                    okText="删除"
-                    cancelText="取消"
-                    okButtonProps={{ danger: true }}
-                    placement="right"
-                    onConfirm={() => deleteHistoryConversation(session)}
-                  >
-                    <Tooltip title="删除对话">
-                      <Button
-                        className="history-delete-button"
-                        type="text"
-                        danger
-                        icon={<DeleteOutlined />}
-                        loading={deletingSessionId === session.sessionId}
-                        disabled={responding || deletingSessionId !== null}
-                        aria-label={`删除对话：${session.title}`}
-                      />
-                    </Tooltip>
-                  </Popconfirm>
-                </div>
-                )
-              })}
-              {historyLoadingMore && (
-                <div className="history-load-more" role="status">
-                  <LoadingOutlined spin />
-                  <Text>正在加载更多</Text>
-                </div>
-              )}
-            </div>
-          )}
-        </aside>
+        <ChatHistoryPanel
+          sessions={historyWithActiveSession}
+          filteredSessions={filteredHistory}
+          historyLoading={historyLoading}
+          historyLoadingMore={historyLoadingMore}
+          historyError={historyError}
+          historyQuery={historyQuery}
+          selectedAgentId={selectedAgentId}
+          responding={responding}
+          activeSessionId={sessionId}
+          messageCount={messages.length}
+          openingSessionId={openingSessionId}
+          deletingSessionId={deletingSessionId}
+          generationStatus={generationStatus}
+          onClose={() => setHistoryOpen(false)}
+          onStartNew={startNewConversation}
+          onQueryChange={setHistoryQuery}
+          onRefresh={() => void loadHistory()}
+          onScroll={handleHistoryScroll}
+          onOpenConversation={(session) => void openConversation(session)}
+          onDeleteConversation={(session) => void deleteHistoryConversation(session)}
+        />
 
         <section className="chat-stage">
           <header className="chat-stage-header">
@@ -1145,104 +758,16 @@ export function ChatHome() {
 
               </section>
             ) : (
-              <section className="conversation" aria-label="对话内容" aria-live="polite">
-                {messages.filter((message) => (
-                  message.content
-                  || message.reasoningContent
-                  || message.thinkingSteps?.length
-                  || message.tools?.length
-                  || message.citations?.length
-                  || message.reasoning
-                  || message.cancelled
-                  || (responding && message.id === messages.at(-1)?.id)
-                )).map((message) => (
-                  <div className={`message-row message-${message.role}`} key={message.id}>
-                    {message.role === 'assistant' && (
-                      <span className="message-avatar" aria-hidden="true"><RobotOutlined /></span>
-                    )}
-                    <div className="message-stack">
-                      <div className="message-content">
-                        {message.role === 'assistant'
-                          && message.thinkingSteps
-                          && message.thinkingSteps.length > 0
-                          && (
-                          <ThinkingProcessPanel
-                            steps={message.thinkingSteps}
-                            streaming={responding && message.id === messages.at(-1)?.id}
-                            onToggle={keepToolPanelVisible}
-                          />
-                        )}
-                        {message.role === 'assistant' ? (
-                          message.content && <div className="markdown-content">
-                            <ReactMarkdown
-                              remarkPlugins={[remarkGfm]}
-                              components={{
-                                a: ({ node: _node, ...props }) => (
-                                  <a {...props} target="_blank" rel="noreferrer" />
-                                ),
-                              }}
-                            >
-                              {message.content}
-                            </ReactMarkdown>
-                          </div>
-                        ) : (
-                          <Text>{message.content}</Text>
-                        )}
-                        {message.role === 'assistant' && message.reasoning && (
-                          <ReasoningPanel
-                            reasoning={message.reasoning}
-                            onToggle={keepToolPanelVisible}
-                          />
-                        )}
-                        {message.role === 'assistant' && message.cancelled && (
-                          <Text className="message-cancelled">回答已终止</Text>
-                        )}
-                        {message.role === 'assistant'
-                          && responding
-                          && message.id === messages.at(-1)?.id
-                          && !message.cancelled
-                          && (
-                          <div className="message-generation-status" role="status" aria-live="polite">
-                            <LoadingOutlined spin />
-                            <Text>{generationStatus ?? '正在准备回答'}</Text>
-                          </div>
-                        )}
-                      </div>
-                      <div className="message-meta">
-                        <time dateTime={message.createdAt}>{formatMessageTime(message.createdAt)}</time>
-                        {message.role === 'assistant' && message.usage && (
-                          <span className="message-token-usage">
-                            {message.usage.totalTokens} Token
-                            <span>输入 {message.usage.promptTokens}</span>
-                            <span>输出 {message.usage.completionTokens}</span>
-                          </span>
-                        )}
-                        {message.role === 'user' && (
-                          <Tooltip title={copiedMessageId === message.id ? '已复制' : '复制问题'}>
-                            <Button
-                              className="message-copy-button"
-                              type="text"
-                              size="small"
-                              icon={copiedMessageId === message.id ? <CheckOutlined /> : <CopyOutlined />}
-                              aria-label={copiedMessageId === message.id ? '问题已复制' : '复制问题'}
-                              onClick={() => void copyQuestion(message)}
-                            />
-                          </Tooltip>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                ))}
-                {error && (
-                  <Alert
-                    className="chat-error"
-                    type="error"
-                    showIcon
-                    title={error}
-                    closable={{ onClose: () => setError(null) }}
-                  />
-                )}
-              </section>
+              <ChatConversation
+                messages={messages}
+                responding={responding}
+                generationStatus={generationStatus}
+                copiedMessageId={copiedMessageId}
+                error={error}
+                onCopyQuestion={(message) => void copyQuestion(message)}
+                onPanelToggle={keepToolPanelVisible}
+                onDismissError={() => setError(null)}
+              />
             )}
               </div>
 

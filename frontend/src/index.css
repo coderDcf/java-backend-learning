@@ -369,6 +369,17 @@ body {
     display: none;
 }
 
+.page-loading {
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    background: #f4f6f8;
+}
+
+.page-loading-fullscreen {
+    min-height: 100vh;
+}
+
 .chat-home {
     --chat-view-height: 100vh;
     height: var(--chat-view-height);

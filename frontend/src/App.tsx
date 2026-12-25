@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { Button, Dropdown, Layout, Menu, Tooltip, Typography } from 'antd'
+import { lazy, Suspense, useState, type ReactNode } from 'react'
+import { Button, Dropdown, Layout, Menu, Spin, Tooltip, Typography } from 'antd'
 import {
   AuditOutlined,
   BookOutlined,
@@ -16,18 +16,29 @@ import {
   ToolOutlined,
   UserOutlined,
 } from '@ant-design/icons'
-import { ChatHome } from './components/ChatHome'
-import { ToolCatalog } from './components/ToolCatalog'
-import { KnowledgeBaseManager } from './components/KnowledgeBaseManager'
-import { DatabaseSchemaBrowser } from './components/DatabaseSchemaBrowser'
-import { EvaluationWorkbench } from './components/EvaluationWorkbench'
-import { AgentManagement } from './components/AgentManagement'
-import { SkillManagement } from './components/SkillManagement'
-import { McpServerManagement } from './components/McpServerManagement'
-import { QualityEvaluationWorkbench } from './components/QualityEvaluationWorkbench'
-import { LoginScreen } from './components/LoginScreen'
 import { AgentWorkspaceProvider } from './contexts/AgentWorkspaceContext'
 import { useAuth } from './contexts/AuthContext'
+
+const ChatHome = lazy(() => import('./components/ChatHome')
+  .then((module) => ({ default: module.ChatHome })))
+const ToolCatalog = lazy(() => import('./components/ToolCatalog')
+  .then((module) => ({ default: module.ToolCatalog })))
+const KnowledgeBaseManager = lazy(() => import('./components/KnowledgeBaseManager')
+  .then((module) => ({ default: module.KnowledgeBaseManager })))
+const DatabaseSchemaBrowser = lazy(() => import('./components/DatabaseSchemaBrowser')
+  .then((module) => ({ default: module.DatabaseSchemaBrowser })))
+const EvaluationWorkbench = lazy(() => import('./components/EvaluationWorkbench')
+  .then((module) => ({ default: module.EvaluationWorkbench })))
+const AgentManagement = lazy(() => import('./components/AgentManagement')
+  .then((module) => ({ default: module.AgentManagement })))
+const SkillManagement = lazy(() => import('./components/SkillManagement')
+  .then((module) => ({ default: module.SkillManagement })))
+const McpServerManagement = lazy(() => import('./components/McpServerManagement')
+  .then((module) => ({ default: module.McpServerManagement })))
+const QualityEvaluationWorkbench = lazy(() => import('./components/QualityEvaluationWorkbench')
+  .then((module) => ({ default: module.QualityEvaluationWorkbench })))
+const LoginScreen = lazy(() => import('./components/LoginScreen')
+  .then((module) => ({ default: module.LoginScreen })))
 
 const { Sider } = Layout
 const { Text } = Typography
@@ -75,12 +86,30 @@ const PAGE_SUMMARIES: Record<PageKey, { title: string; description: string }> = 
 
 export default function App() {
   const { user } = useAuth()
-  if (!user) return <LoginScreen />
+  if (!user) {
+    return (
+      <Suspense fallback={<PageLoading fullscreen />}>
+        <LoginScreen />
+      </Suspense>
+    )
+  }
   return (
     <AgentWorkspaceProvider>
       <Workbench />
     </AgentWorkspaceProvider>
   )
+}
+
+function PageLoading({ fullscreen = false }: { fullscreen?: boolean }) {
+  return (
+    <div className={`page-loading${fullscreen ? ' page-loading-fullscreen' : ''}`} role="status">
+      <Spin size="large" />
+    </div>
+  )
+}
+
+function DeferredPage({ children }: { children: ReactNode }) {
+  return <Suspense fallback={<PageLoading />}>{children}</Suspense>
 }
 
 function Workbench() {
@@ -174,11 +203,11 @@ function Workbench() {
               icon: <AuditOutlined />,
               label: '质量评测',
             },
-            {
+            ...(isAdmin ? [{
               key: 'evaluation',
               icon: <ExperimentOutlined />,
               label: '运行追踪',
-            },
+            }] : []),
             {
               key: 'database',
               icon: <TableOutlined />,
@@ -240,7 +269,9 @@ function Workbench() {
                 { key: 'knowledge', icon: <DatabaseOutlined />, label: '知识库' },
                 { key: 'tools', icon: <ToolOutlined />, label: '工具管理' },
                 { key: 'quality', icon: <AuditOutlined />, label: '质量评测' },
-                { key: 'evaluation', icon: <ExperimentOutlined />, label: '运行追踪' },
+                ...(isAdmin
+                  ? [{ key: 'evaluation', icon: <ExperimentOutlined />, label: '运行追踪' }]
+                  : []),
                 { key: 'database', icon: <TableOutlined />, label: '数据库结构' },
               ],
               }}
@@ -252,47 +283,47 @@ function Workbench() {
 
         {visitedPages.has('assistant') && (
           <div className={`page-view${showingAssistant ? '' : ' page-view-hidden'}`}>
-            <ChatHome />
+            <DeferredPage><ChatHome /></DeferredPage>
           </div>
         )}
         {visitedPages.has('agents') && (
           <div className={`page-view${activePage === 'agents' ? '' : ' page-view-hidden'}`}>
-            <AgentManagement readOnly={!isAdmin} />
+            <DeferredPage><AgentManagement readOnly={!isAdmin} /></DeferredPage>
           </div>
         )}
         {visitedPages.has('skills') && (
           <div className={`page-view${activePage === 'skills' ? '' : ' page-view-hidden'}`}>
-            <SkillManagement readOnly={!isAdmin} />
+            <DeferredPage><SkillManagement readOnly={!isAdmin} /></DeferredPage>
           </div>
         )}
         {visitedPages.has('mcp') && (
           <div className={`page-view${activePage === 'mcp' ? '' : ' page-view-hidden'}`}>
-            <McpServerManagement readOnly={!isAdmin} />
+            <DeferredPage><McpServerManagement readOnly={!isAdmin} /></DeferredPage>
           </div>
         )}
         {visitedPages.has('tools') && (
           <div className={`page-view${activePage === 'tools' ? '' : ' page-view-hidden'}`}>
-            <ToolCatalog />
+            <DeferredPage><ToolCatalog /></DeferredPage>
           </div>
         )}
         {visitedPages.has('knowledge') && (
           <div className={`page-view${activePage === 'knowledge' ? '' : ' page-view-hidden'}`}>
-            <KnowledgeBaseManager readOnly={!isAdmin} />
+            <DeferredPage><KnowledgeBaseManager readOnly={!isAdmin} /></DeferredPage>
           </div>
         )}
         {visitedPages.has('database') && (
           <div className={`page-view${activePage === 'database' ? '' : ' page-view-hidden'}`}>
-            <DatabaseSchemaBrowser />
+            <DeferredPage><DatabaseSchemaBrowser /></DeferredPage>
           </div>
         )}
         {visitedPages.has('evaluation') && (
           <div className={`page-view${activePage === 'evaluation' ? '' : ' page-view-hidden'}`}>
-            <EvaluationWorkbench />
+            <DeferredPage><EvaluationWorkbench /></DeferredPage>
           </div>
         )}
         {visitedPages.has('quality') && (
           <div className={`page-view${activePage === 'quality' ? '' : ' page-view-hidden'}`}>
-            <QualityEvaluationWorkbench readOnly={!isAdmin} />
+            <DeferredPage><QualityEvaluationWorkbench readOnly={!isAdmin} /></DeferredPage>
           </div>
         )}
       </Layout>

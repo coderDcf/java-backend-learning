@@ -73,6 +73,12 @@ class SecurityIntegrationTest {
         mockMvc.perform(get("/api/agents").session(userSession))
                 .andExpect(status().isOk());
 
+        mockMvc.perform(get("/api/evaluations/runs")
+                        .session(userSession)
+                        .param("agentId", "1"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.message").value("当前账号没有执行此操作的权限"));
+
         mockMvc.perform(post("/api/agents")
                         .session(userSession)
                         .with(csrf())
